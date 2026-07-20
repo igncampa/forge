@@ -1,0 +1,44 @@
+{% extends "layout.html" %}
+{% block title %}FB-{{ item.number }} · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>FB-{{ item.number }}</h1>
+    <p class="subtitle">{{ item.end_user_email }} · <span class="badge {{ item.status }}">{{ item.status }}</span></p>
+  </div>
+  <div class="actions">
+    {% if item.status != 'processed' %}
+    <form method="post" action="/ui/projects/{{ project_id }}/feedback/{{ item.number }}/processed">
+      <button type="submit" class="secondary">Mark processed</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+<div class="grid-2">
+  <div class="panel">
+    <h2>Content</h2>
+    <div class="pre">{{ item.content }}</div>
+  </div>
+  <div class="panel">
+    <h2>Link to theme</h2>
+    <form method="post" action="/ui/projects/{{ project_id }}/feedback/{{ item.number }}/link-theme">
+      <div class="field">
+        <label>Theme</label>
+        <select name="theme_id" required>
+          {% for t in themes %}
+          <option value="{{ t.id }}">TH-{{ t.number }} — {{ t.title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>Quote evidence (optional)</label>
+        <textarea name="quote" style="min-height:100px" placeholder="Exact user words..."></textarea>
+      </div>
+      <button type="submit">Link & process</button>
+    </form>
+    {% if not themes %}
+    <p class="muted" style="margin-top:0.8rem">Create a theme on the Feedback page first.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

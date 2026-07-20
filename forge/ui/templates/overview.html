@@ -1,0 +1,67 @@
+{% extends "layout.html" %}
+{% block title %}{{ project_id }} · Overview{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>{{ project.name if project else project_id }}</h1>
+    <p class="subtitle">Track progress across Software Factory modules</p>
+  </div>
+  <div class="actions">
+    <form method="post" action="/ui/projects/{{ project_id }}/reindex">
+      <button type="submit" class="secondary">Reindex</button>
+    </form>
+    <form method="post" action="/ui/projects/{{ project_id }}/drift">
+      <button type="submit" class="secondary">Drift scan</button>
+    </form>
+  </div>
+</div>
+
+<div class="cards">
+  <div class="card"><div class="label">Requirements</div><div class="value">{{ counts.get('requirement', 0) }}</div></div>
+  <div class="card"><div class="label">FRDs</div><div class="value">{{ counts.get('feature_requirement', 0) }}</div></div>
+  <div class="card"><div class="label">Blueprints</div><div class="value">{{ (counts.get('feature_blueprint', 0) + counts.get('foundation_blueprint', 0)) }}</div></div>
+  <div class="card"><div class="label">Work Orders</div><div class="value">{{ counts.get('work_order', 0) }}</div></div>
+  <div class="card"><div class="label">Open Alerts</div><div class="value">{{ alert_count }}</div></div>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <h2>Pending work orders</h2>
+    {% if pending_wos %}
+    <table>
+      <thead><tr><th>ID</th><th>Status</th><th>Title</th></tr></thead>
+      <tbody>
+      {% for w in pending_wos %}
+        <tr>
+          <td><a href="/ui/projects/{{ project_id }}/entities/{{ w.id }}">{{ w.id }}</a></td>
+          <td><span class="badge {{ w.status }}">{{ w.status }}</span></td>
+          <td>{{ w.title }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No active work orders.</p>
+    {% endif %}
+  </div>
+  <div class="panel">
+    <h2>Repos</h2>
+    {% if repos %}
+    <table>
+      <thead><tr><th>Name</th><th>Status</th><th>Symbols</th></tr></thead>
+      <tbody>
+      {% for r in repos %}
+        <tr>
+          <td>{{ r.name }}</td>
+          <td><span class="badge {{ r.status }}">{{ r.status }}</span></td>
+          <td>{{ r.symbol_count }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No repos connected. Use CLI <code>forge repo add</code> or the Repos page.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

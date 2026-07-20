@@ -1,0 +1,58 @@
+{% extends "layout.html" %}
+{% block title %}Repos · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Repos</h1>
+    <p class="subtitle">Indexed application codebases</p>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Add repository</h2>
+  <form method="post" action="/ui/projects/{{ project_id }}/repos" class="grid-2">
+    <div>
+      <div class="field">
+        <label>Git URL or local path</label>
+        <input type="text" name="url" placeholder="/path/to/app or git@..." required />
+      </div>
+      <div class="field">
+        <label>Name (optional)</label>
+        <input type="text" name="name" placeholder="app" />
+      </div>
+      <div class="field">
+        <label>Branch</label>
+        <input type="text" name="branch" value="main" />
+      </div>
+    </div>
+    <div class="actions" style="align-items:end">
+      <button type="submit">Add & index</button>
+    </div>
+  </form>
+</div>
+
+<div class="panel">
+  <h2>Connected</h2>
+  <table>
+    <thead><tr><th>Name</th><th>Status</th><th>Files</th><th>Symbols</th><th>URL</th><th></th></tr></thead>
+    <tbody>
+    {% for r in repos %}
+      <tr>
+        <td>{{ r.name }}</td>
+        <td><span class="badge {{ r.status }}">{{ r.status }}</span></td>
+        <td>{{ r.file_count }}</td>
+        <td>{{ r.symbol_count }}</td>
+        <td class="muted mono">{{ r.url }}</td>
+        <td>
+          <form method="post" action="/ui/projects/{{ project_id }}/repos/{{ r.id }}/sync">
+            <button class="secondary" type="submit">Reindex</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No repos yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

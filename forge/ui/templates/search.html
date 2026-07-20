@@ -1,0 +1,42 @@
+{% extends "layout.html" %}
+{% block title %}Search · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Search</h1>
+    <p class="subtitle">Vault + code index</p>
+  </div>
+</div>
+<div class="panel">
+  <form method="get" class="actions">
+    <input type="text" name="q" value="{{ q }}" placeholder="CheckoutPage, REQ-CHK, payment..." style="max-width:420px" />
+    <button type="submit">Search</button>
+  </form>
+</div>
+{% if q %}
+<div class="panel">
+  <table>
+    <thead><tr><th>Source</th><th>Type</th><th>Key</th><th>Path</th><th>Snippet</th></tr></thead>
+    <tbody>
+    {% for h in hits %}
+      <tr>
+        <td>{{ h.source }}</td>
+        <td>{{ h.type }}</td>
+        <td>
+          {% if h.source == 'vault' %}
+          <a href="/ui/projects/{{ project_id }}/entities/{{ h.external_key }}">{{ h.external_key }}</a>
+          {% else %}
+          {{ h.external_key }}
+          {% endif %}
+        </td>
+        <td class="muted mono">{{ h.path }}</td>
+        <td class="muted">{{ h.snippet[:120] }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">No hits.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

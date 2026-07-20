@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% block title %}Work Orders · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Work Orders</h1>
+    <p class="subtitle">Execution units with knowledge-graph traces</p>
+  </div>
+</div>
+<div class="panel">
+  <form method="get" class="actions" style="margin-bottom:0.8rem">
+    <select name="status" style="width:auto" onchange="this.form.submit()">
+      <option value="">All statuses</option>
+      {% for s in statuses %}
+      <option value="{{ s }}" {% if status_filter == s %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+  </form>
+  <table>
+    <thead><tr><th>ID</th><th>Status</th><th>Phase</th><th>Title</th><th>Traces</th><th></th></tr></thead>
+    <tbody>
+    {% for w in work_orders %}
+      <tr>
+        <td><a href="/ui/projects/{{ project_id }}/entities/{{ w.id }}">{{ w.id }}</a></td>
+        <td><span class="badge {{ w.status }}">{{ w.status }}</span></td>
+        <td>{{ w.phase }}</td>
+        <td>{{ w.title }}</td>
+        <td class="muted">{{ w.traces_to | join(", ") }}</td>
+        <td>
+          <form method="post" action="/ui/projects/{{ project_id }}/work-orders/{{ w.id }}/status" class="actions">
+            {% if w.status == 'ready' %}
+            <input type="hidden" name="status" value="in_progress" />
+            <button class="secondary" type="submit">Start</button>
+            {% elif w.status == 'in_progress' %}
+            <input type="hidden" name="status" value="in_review" />
+            <button class="secondary" type="submit">To review</button>
+            {% elif w.status == 'in_review' %}
+            <input type="hidden" name="status" value="done" />
+            <button type="submit">Done</button>
+            {% endif %}
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No work orders.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

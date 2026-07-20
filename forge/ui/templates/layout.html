@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FOR<span>GE</span></div>
+    <nav class="nav">
+      <a href="/ui/" class="{% if nav == 'home' %}active{% endif %}">Projects</a>
+      {% if project_id %}
+      <div class="section">{{ project_id }}</div>
+      <a href="/ui/projects/{{ project_id }}" class="{% if nav == 'overview' %}active{% endif %}">Overview</a>
+      <a href="/ui/projects/{{ project_id }}/requirements" class="{% if nav == 'requirements' %}active{% endif %}">Requirements</a>
+      <a href="/ui/projects/{{ project_id }}/blueprints" class="{% if nav == 'blueprints' %}active{% endif %}">Blueprints</a>
+      <a href="/ui/projects/{{ project_id }}/work-orders" class="{% if nav == 'work_orders' %}active{% endif %}">Work Orders</a>
+      <a href="/ui/projects/{{ project_id }}/alerts" class="{% if nav == 'alerts' %}active{% endif %}">Alerts</a>
+      <a href="/ui/projects/{{ project_id }}/feedback" class="{% if nav == 'feedback' %}active{% endif %}">Feedback</a>
+      <a href="/ui/projects/{{ project_id }}/repos" class="{% if nav == 'repos' %}active{% endif %}">Repos</a>
+      <a href="/ui/projects/{{ project_id }}/agents" class="{% if nav == 'agents' %}active{% endif %}">Agents</a>
+      <a href="/ui/projects/{{ project_id }}/search" class="{% if nav == 'search' %}active{% endif %}">Search</a>
+      <a href="/ui/org?from={{ project_id }}" class="{% if nav == 'org' %}active{% endif %}">Org</a>
+      {% endif %}
+      <div class="section">Session</div>
+      <a href="/ui/logout">Log out</a>
+    </nav>
+  </aside>
+  <main class="main">
+    {% if flash %}
+    <div class="flash {{ flash.kind }}">{{ flash.message }}</div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% endblock %}

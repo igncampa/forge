@@ -1,0 +1,67 @@
+{% extends "layout.html" %}
+{% block title %}Org · Forge{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Organization</h1>
+    <p class="subtitle">Shared templates and cross-project search</p>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Org templates</h2>
+  <table>
+    <thead><tr><th>ID</th><th>Files</th><th>Path</th></tr></thead>
+    <tbody>
+    {% for t in templates %}
+      <tr>
+        <td class="mono">{{ t.id }}</td>
+        <td>{{ t.files }}</td>
+        <td class="muted mono">{{ t.path }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="3" class="muted">None yet. Promote from a project: <code>forge templates promote demo internal-default --foundations</code></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if project_id %}
+<div class="panel">
+  <h2>Promote from {{ project_id }}</h2>
+  <form method="post" action="/ui/org/promote" class="actions">
+    <input type="hidden" name="project_id" value="{{ project_id }}" />
+    <input type="text" name="template_id" placeholder="template id e.g. internal-default" style="width:220px" required />
+    <label class="muted"><input type="checkbox" name="foundations" value="1" checked /> Foundations pack</label>
+    <button type="submit">Promote</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="panel">
+  <h2>Cross-project search</h2>
+  <form method="get" action="/ui/org" class="actions">
+    {% if project_id %}<input type="hidden" name="from" value="{{ project_id }}" />{% endif %}
+    <input type="text" name="q" value="{{ q }}" placeholder="ADR, auth, foundation..." style="max-width:360px" />
+    <button type="submit">Search</button>
+  </form>
+  {% if q %}
+  <table style="margin-top:1rem">
+    <thead><tr><th>Project</th><th>Type</th><th>Key</th><th>Title</th><th>Snippet</th></tr></thead>
+    <tbody>
+    {% for h in hits %}
+      <tr>
+        <td><a href="/ui/projects/{{ h.project_id }}">{{ h.project_id }}</a></td>
+        <td>{{ h.type }}</td>
+        <td><a href="/ui/projects/{{ h.project_id }}/entities/{{ h.external_key }}">{{ h.external_key }}</a></td>
+        <td>{{ h.title }}</td>
+        <td class="muted">{{ h.snippet[:100] }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">No hits.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Login · Forge{% endblock %}
+{% block body %}
+<div class="login-wrap">
+  <div class="login-card">
+    <h1>Forge</h1>
+    <p class="subtitle">Enter an API key to open the control plane.</p>
+    {% if error %}
+    <div class="flash err">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/ui/login" class="field" style="margin-top:1rem">
+      <label for="api_key">API key</label>
+      <input id="api_key" name="api_key" type="password" placeholder="dev-admin-key" autofocus />
+      <div class="actions" style="margin-top:1rem">
+        <button type="submit">Sign in</button>
+      </div>
+    </form>
+    <p class="muted" style="margin-top:1rem;font-size:0.85rem">
+      Default local key: <code>dev-admin-key</code>
+    </p>
+  </div>
+</div>
+{% endblock %}

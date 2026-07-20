@@ -1,0 +1,38 @@
+{% extends "layout.html" %}
+{% block title %}Alerts · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Alerts</h1>
+    <p class="subtitle">Lint, drift, and assumptions</p>
+  </div>
+  <form method="post" action="/ui/projects/{{ project_id }}/drift">
+    <button class="secondary" type="submit">Run drift scan</button>
+  </form>
+</div>
+<div class="panel">
+  <table>
+    <thead><tr><th>Severity</th><th>Kind</th><th>Message</th><th></th></tr></thead>
+    <tbody>
+    {% for a in alerts %}
+      <tr>
+        <td><span class="badge {{ a.severity }}">{{ a.severity }}</span></td>
+        <td>{{ a.kind }}</td>
+        <td>{{ a.message }}</td>
+        <td>
+          {% if a.status == 'open' %}
+          <form method="post" action="/ui/projects/{{ project_id }}/alerts/{{ a.id }}/resolve">
+            <button class="secondary" type="submit">Resolve</button>
+          </form>
+          {% else %}
+          <span class="muted">{{ a.status }}</span>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">No alerts.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

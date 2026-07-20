@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% block title %}Agents · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Agents</h1>
+    <p class="subtitle">Run skills (fixture mode recommended without LLM keys)</p>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Run skill</h2>
+  <form method="post" action="/ui/projects/{{ project_id }}/agents/run">
+    <div class="field">
+      <label>Skill</label>
+      <select name="skill">
+        {% for s in skills %}
+        <option value="{{ s.id }}">{{ s.name }} ({{ s.id }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label>Input JSON</label>
+      <textarea name="input_json" style="min-height:120px">{"feature":"FRD-checkout"}</textarea>
+    </div>
+    <div class="field">
+      <label>Fixture JSON (optional — offline apply)</label>
+      <textarea name="fixture_json" style="min-height:160px" placeholder='{"work_orders":[...]}'></textarea>
+    </div>
+    <label class="muted"><input type="checkbox" name="apply" value="1" /> Apply results to vault</label>
+    <div class="actions" style="margin-top:0.8rem">
+      <button type="submit">Run</button>
+    </div>
+  </form>
+</div>
+
+{% if last_run %}
+<div class="panel">
+  <h2>Last run</h2>
+  <p>
+    <span class="badge {{ last_run.status }}">{{ last_run.status }}</span>
+    <span class="muted">{{ last_run.skill }} · {{ last_run.id }}</span>
+  </p>
+  {% if last_run.error %}
+  <div class="flash err">{{ last_run.error }}</div>
+  {% endif %}
+  <div class="pre">{{ last_run.output_pretty }}</div>
+</div>
+{% endif %}
+{% endblock %}

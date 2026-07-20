@@ -1,0 +1,56 @@
+{% extends "layout.html" %}
+{% block title %}Feedback · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Feedback</h1>
+    <p class="subtitle">Customer signals → themes → work orders</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <h2>Inbox</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Status</th><th>From</th><th>Title</th></tr></thead>
+      <tbody>
+      {% for i in feedback %}
+        <tr>
+          <td><a href="/ui/projects/{{ project_id }}/feedback/{{ i.number }}">FB-{{ i.number }}</a></td>
+          <td><span class="badge {{ i.status }}">{{ i.status }}</span></td>
+          <td class="muted">{{ i.end_user_email }}</td>
+          <td>{{ i.title }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="muted">No feedback yet. POST to /v1/reporting/projects/{{ project_id }}/feedback</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Themes</h2>
+    <form method="post" action="/ui/projects/{{ project_id }}/themes" style="margin-bottom:1rem">
+      <div class="field"><label>New theme title</label><input type="text" name="title" required /></div>
+      <div class="field"><label>Priority</label>
+        <select name="priority"><option>medium</option><option>high</option><option>low</option></select>
+      </div>
+      <button type="submit">Create theme</button>
+    </form>
+    <table>
+      <thead><tr><th>Key</th><th>Status</th><th>Title</th><th>WOs</th></tr></thead>
+      <tbody>
+      {% for t in themes %}
+        <tr>
+          <td>TH-{{ t.number }}</td>
+          <td><span class="badge {{ t.status }}">{{ t.status }}</span></td>
+          <td>{{ t.title }}</td>
+          <td class="muted">{{ (t.linked_work_orders or []) | join(", ") }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="muted">No themes.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block title %}{{ title }} · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>{{ title }}</h1>
+    <p class="subtitle">{{ subtitle }}</p>
+  </div>
+</div>
+<div class="panel">
+  {% if entities %}
+  <table>
+    <thead><tr><th>Key</th><th>Type</th><th>Title</th><th>Path</th></tr></thead>
+    <tbody>
+    {% for e in entities %}
+      <tr>
+        <td><a href="/ui/projects/{{ project_id }}/entities/{{ e.external_key }}">{{ e.external_key }}</a></td>
+        <td class="muted">{{ e.type }}</td>
+        <td>{{ e.title }}</td>
+        <td class="muted mono">{{ e.path or "—" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No entities in this view.</p>
+  {% endif %}
+</div>
+{% endblock %}

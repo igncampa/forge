@@ -1,0 +1,30 @@
+{
+  "work_orders": [
+    {
+      "id": "WO-0002",
+      "title": "Payment confirmation page",
+      "status": "backlog",
+      "phase": 1,
+      "order": 2,
+      "traces_to": ["REQ-CHK-002", "BP-F-checkout"],
+      "summary": "Show confirmation with order number after successful payment.",
+      "in_scope": [
+        "Confirmation page route",
+        "Display order number on success"
+      ],
+      "out_of_scope": [
+        "Payment provider integration",
+        "Email receipts"
+      ],
+      "implementation_plan": [
+        "Add /checkout/confirmation route",
+        "Read order id from session/query",
+        "Render confirmation UI"
+      ],
+      "blueprints": [
+        "Checkout Feature Blueprint — confirmation composition"
+      ],
+      "requirements_md": "### REQ-CHK-002: Payment confirmation\n\n**User Story:** As a customer, I want confirmation after payment succeeds, so that I know my order was placed.\n\n**Acceptance Criteria:**\n\n- AC-CHK-002.1: When payment processing succeeds, the system shall display a confirmation page with the order number.\n- AC-CHK-002.2: When payment processing fails, the system shall return the user to the payment form with an error message."
+    }
+  ]
+}

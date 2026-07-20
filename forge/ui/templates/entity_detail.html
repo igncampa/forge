@@ -1,0 +1,69 @@
+{% extends "layout.html" %}
+{% block title %}{{ entity.external_key }} · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>{{ entity.external_key }}</h1>
+    <p class="subtitle">{{ entity.type }} · v{{ entity.version }} · {{ entity.path or "no path" }}</p>
+  </div>
+  {% if is_work_order %}
+  <div class="actions">
+    <span class="badge {{ wo_status }}">{{ wo_status }}</span>
+  </div>
+  {% endif %}
+</div>
+
+{% if is_work_order %}
+<div class="panel">
+  <h2>Status</h2>
+  <form method="post" action="/ui/projects/{{ project_id }}/work-orders/{{ entity.external_key }}/status" class="actions">
+    <select name="status" style="width:auto">
+      {% for s in statuses %}
+      <option value="{{ s }}" {% if s == wo_status %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+    <input type="text" name="reason" placeholder="Reason (for reopen)" style="width:220px" />
+    <button type="submit">Update status</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="grid-2">
+  <div class="panel">
+    <h2>Edit markdown</h2>
+    {% if entity.path %}
+    <form method="post" action="/ui/projects/{{ project_id }}/entities/{{ entity.external_key }}">
+      <div class="field">
+        <label>Vault file: <span class="mono">{{ entity.path }}</span></label>
+        <textarea name="content" spellcheck="false">{{ file_content }}</textarea>
+      </div>
+      <div class="actions">
+        <button type="submit">Save & reindex</button>
+        <a class="btn secondary" href="/ui/projects/{{ project_id }}">Cancel</a>
+      </div>
+    </form>
+    {% else %}
+    <p class="muted">This entity is not file-backed.</p>
+    <div class="pre">{{ entity.body_md }}</div>
+    {% endif %}
+  </div>
+  <div class="panel neighbors">
+    <h2>Graph neighbors</h2>
+    {% if neighbors %}
+    <ul class="list-plain">
+      {% for n in neighbors %}
+      <li>
+        <span class="badge">{{ n.direction }} {{ n.edge_type }}</span>
+        <a href="/ui/projects/{{ project_id }}/entities/{{ n.entity.external_key }}">
+          {{ n.entity.external_key }}
+        </a>
+        <div class="muted">{{ n.entity.type }} · {{ n.entity.title }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">No neighbors.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
