@@ -1,0 +1,89 @@
+// Forge knowledge graph — Graphviz DOT
+// Render: dot -Tsvg docs/forge-knowledge-graph.dot -o docs/forge-knowledge-graph.svg
+
+digraph Forge {
+  rankdir=LR;
+  graph [fontname="Helvetica", fontsize=12, label="Forge Knowledge Graph", labelloc=t];
+  node  [fontname="Helvetica", fontsize=10, shape=box, style=rounded];
+  edge  [fontname="Helvetica", fontsize=9];
+
+  // Actors
+  node [fillcolor="#E8F4FC", style="rounded,filled"];
+  human [label="Human operator"];
+  coding_agent [label="Coding agent"];
+
+  // Platform
+  node [fillcolor="#FFF4E0", style="rounded,filled"];
+  forge [label="Forge harness", shape=component];
+  api [label="HTTP API"];
+  cli [label="CLI"];
+  ui [label="Web UI"];
+  mcp [label="MCP server"];
+  llm [label="LLM (xAI optional)"];
+
+  // Stores
+  node [fillcolor="#E8F8E8", style="rounded,filled"];
+  vault [label="Project vault\n(markdown)"];
+  graph_db [label="Knowledge graph DB"];
+  app_repo [label="App git repo"];
+  org_templates [label="Org templates"];
+
+  // Modules / artifacts
+  node [fillcolor="#F5E8FF", style="rounded,filled"];
+  requirements [label="Requirements"];
+  blueprints [label="Blueprints"];
+  work_orders [label="Work Orders"];
+  drift [label="Drift scan"];
+  feedback [label="Feedback"];
+  themes [label="Themes"];
+
+  // Alignment
+  node [fillcolor="#FFE8E8", style="rounded,filled", shape=ellipse];
+  intent [label="User reality"];
+  interpretation [label="Interpretation"];
+  execution [label="Execution"];
+
+  // Edges
+  human -> ui [label="uses"];
+  human -> cli [label="uses"];
+  coding_agent -> mcp [label="uses"];
+  coding_agent -> app_repo [label="implements"];
+
+  ui -> api;
+  cli -> api;
+  cli -> vault;
+  mcp -> graph_db;
+  mcp -> vault;
+  api -> vault;
+  api -> graph_db;
+  api -> llm [label="skills", style=dashed];
+
+  vault -> graph_db [label="reindex"];
+  app_repo -> graph_db [label="code index"];
+
+  forge -> api;
+  forge -> cli;
+  forge -> ui;
+  forge -> mcp;
+
+  intent -> requirements [label="captured as"];
+  interpretation -> blueprints [label="expressed as"];
+  execution -> app_repo [label="delivered as"];
+
+  requirements -> vault;
+  blueprints -> vault;
+  work_orders -> vault;
+
+  requirements -> blueprints [label="informs"];
+  blueprints -> work_orders [label="decomposes to"];
+  work_orders -> app_repo [label="implements"];
+  app_repo -> drift [label="compared by"];
+  blueprints -> drift;
+  drift -> work_orders [label="flags", style=dashed];
+
+  feedback -> themes [label="grouped into"];
+  themes -> work_orders [label="spawns"];
+  org_templates -> vault [label="seeds"];
+
+  work_orders -> mcp [label="served via", dir=back];
+}

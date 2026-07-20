@@ -421,6 +421,7 @@ Test question:
 | Doc | Purpose |
 |---|---|
 | [README.md](./README.md) | Install, milestones, command reference |
+| [docs/KNOWLEDGE_GRAPH.md](./docs/KNOWLEDGE_GRAPH.md) | Visual + machine-readable map of Forge concepts |
 | [docs/SPEC.md](./docs/SPEC.md) | Product / knowledge-graph intent (8090-inspired) |
 | [docs/IMPLEMENTATION.md](./docs/IMPLEMENTATION.md) | Build playbook for developers extending Forge |
 

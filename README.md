@@ -14,6 +14,9 @@ Inspired by [8090 Software Factory](https://www.8090.ai/), implemented as a lite
 ## Docs
 
 - **How to use Forge (start here): [USAGE.md](./USAGE.md)**
+- **Knowledge graph (concepts & links): [docs/KNOWLEDGE_GRAPH.md](./docs/KNOWLEDGE_GRAPH.md)**
+  - Machine-readable: [docs/forge-knowledge-graph.json](./docs/forge-knowledge-graph.json)
+  - Graphviz DOT: [docs/forge-knowledge-graph.dot](./docs/forge-knowledge-graph.dot)
 - Product / architecture: `../INTERNAL_SOFTWARE_FACTORY_SPEC.md` (also `docs/SPEC.md`)
 - Step-by-step build plan: `../FORGE_IMPLEMENTATION_GUIDE.md` (also `docs/IMPLEMENTATION.md`)
 
