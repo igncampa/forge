@@ -62,6 +62,8 @@ Browser: **http://localhost:8000/ui/**
 
 Login key: **`dev-admin-key`**
 
+If you expose the UI behind Cloudflare Access, set `FORGE_CF_ACCESS_TEAM_DOMAIN` and `FORGE_CF_ACCESS_AUD` (and optionally `FORGE_CF_ACCESS_ALLOWED_EMAILS`) so a valid Access JWT signs you in automatically. Leave those unset for local use; a missing or invalid JWT still falls back to the API-key login.
+
 You should see a project called **`demo`**. Click it.
 
 ### Step 3 — Click around once (don’t edit yet)
@@ -599,13 +601,13 @@ FORGE_LLM_MODEL=grok-4
 - `POST /projects/{id}/coach/sessions` (`mode_id`, `source_text`, `system_prompt`, …)
 - `POST .../sessions/{sid}/reply` · `.../apply`
 
-All require header `X-API-Key`.
+All require header `X-API-Key`, or a valid Cloudflare Access JWT when Access auth is enabled.
 
 ---
 
 ## 20-minute practice checklist
 
-1. Start UI (`uvicorn` + login with `dev-admin-key`).
+1. Start UI (`uvicorn` + login with `dev-admin-key`, or a valid Cloudflare Access JWT if that auth mode is enabled).
 2. Open **demo** → read **WO-0001** end to end.
 3. Run:
 

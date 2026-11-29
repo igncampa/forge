@@ -6,6 +6,7 @@ All notable consumer-visible changes to Forge are documented in this file.
 
 ### Added
 
+- Optional Cloudflare Access JWT authentication for the HTTP API and `/ui/`: set `FORGE_CF_ACCESS_TEAM_DOMAIN` and `FORGE_CF_ACCESS_AUD` (and optionally `FORGE_CF_ACCESS_ALLOWED_EMAILS`). Forge verifies `Cf-Access-Jwt-Assertion` or the `CF_Authorization` cookie against the team JWKS (RS256, aud, exp, iss, email allowlist) and does not trust `Cf-Access-Authenticated-User-Email` alone. Invalid or missing JWTs fall back to `FORGE_API_KEYS` so local, CLI, and MCP clients keep working.
 - Multi-project MCP stdio server support: `forge mcp serve` now runs without a mandatory `--project` flag so one server can create and manage multiple projects.
 - Nine new MCP tools covering the full software-factory lifecycle: `forge_list_projects`, `forge_create_project`, `forge_get_project_status`, `forge_ingest_spec`, `forge_list_entities`, `forge_get_entity`, `forge_write_doc`, `forge_create_work_order`, and `forge_lint_and_reindex`.
 - `claim` option on `forge_get_next_work_order` to atomically transition the next `ready` work order to `in_progress`.

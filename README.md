@@ -34,8 +34,9 @@ forge/
   agents/                Context packer, skill loader, fixture/LLM skill runner
   coach/                 Multi-mode interactive coach (requirements, blueprints, work_orders, feedback, agent)
   llm/                   OpenAI-compatible HTTP client and offline NullLLM
-  api/                   FastAPI app (`main.py`), API-key auth (`deps.py`), REST routers (`routes/`)
-  ui/                    Server-rendered Jinja2 UI mounted at `/ui/` with cookie auth
+  auth/                  Optional Cloudflare Access JWT verification (`cf_access.py`)
+  api/                   FastAPI app (`main.py`), API-key and optional Access auth (`deps.py`), REST routers (`routes/`)
+  ui/                    Server-rendered Jinja2 UI mounted at `/ui/` with cookie or Access JWT auth
 templates/               Skill prompts, coach system prompts, autonomous agent loop prompt
 tests/                   Pytest suite (unit, API, UI, CLI, and subprocess MCP stdio tests)
 docs/                    Product spec, implementation guide, knowledge graph diagrams
@@ -62,8 +63,8 @@ Storage boundaries:
 | Change graph sync, queries, or alerts | `forge/graph/sync.py`, `forge/graph/query.py` | `tests/test_graph_sync.py`, `tests/test_hardening.py` |
 | Change code indexing, search, or drift checks | `forge/index/git_repo.py`, `forge/index/symbols.py`, `forge/index/drift.py` | `tests/test_repo_index.py`, `tests/test_symbols.py`, `tests/test_drift_ci.py` |
 | Change CLI commands | `forge/cli/main.py` | `tests/test_hardening.py` |
-| Change REST API routes or auth | `forge/api/main.py`, `forge/api/routes/` | `tests/test_api_health.py`, `tests/test_hardening.py`, `tests/test_feedback.py` |
-| Change web UI routes or templates | `forge/ui/routes.py`, `forge/ui/templates/` | `tests/test_ui.py` |
+| Change REST API routes or auth | `forge/api/main.py`, `forge/api/deps.py`, `forge/api/routes/`, `forge/auth/cf_access.py` | `tests/test_api_health.py`, `tests/test_hardening.py`, `tests/test_feedback.py`, `tests/test_cf_access.py` |
+| Change web UI routes or templates | `forge/ui/routes.py`, `forge/ui/auth.py`, `forge/ui/templates/` | `tests/test_ui.py`, `tests/test_cf_access.py` |
 | Change coach modes or skill runner | `forge/coach/`, `forge/agents/orchestrator.py` | `tests/test_general_coach.py`, `tests/test_requirements_coach.py`, `tests/test_skills.py` |
 | Change org templates or cross-project search | `forge/services/templates_org.py`, `forge/services/cross_search.py` | `tests/test_org_templates.py` |
 
@@ -96,6 +97,8 @@ Forge works with zero infrastructure out of the box.
 - `FORGE_DATA_DIR`: Data root directory (default: `./data`).
 - `FORGE_DATABASE_URL`: SQLAlchemy async URL. When empty, Forge uses `sqlite+aiosqlite:///<FORGE_DATA_DIR>/forge.db` and creates tables automatically on first use.
 - `FORGE_API_KEYS`: Comma-separated keys for HTTP API (`X-API-Key` header) and UI login (default: `dev-admin-key`).
+- `FORGE_CF_ACCESS_TEAM_DOMAIN`, `FORGE_CF_ACCESS_AUD`: Optional Cloudflare Access JWT auth for the UI and HTTP API. Both must be set to enable it. `FORGE_CF_ACCESS_TEAM_DOMAIN` is the Access team hostname (for example `example.cloudflareaccess.com`). `FORGE_CF_ACCESS_AUD` is the application's Audience tag from Zero Trust.
+- `FORGE_CF_ACCESS_ALLOWED_EMAILS`: Optional comma-separated email allowlist for Access JWTs. Empty means any email in a valid JWT is accepted.
 - `FORGE_REDIS_URL`: Optional Redis URL for `/health` reporting (default: empty, disabled).
 - `FORGE_LLM_BASE_URL`, `FORGE_LLM_API_KEY`, `FORGE_LLM_MODEL`: Optional OpenAI-compatible LLM settings for `forge coach` and `forge agents run`. Leave empty for offline operation.
 
@@ -141,7 +144,7 @@ uvicorn forge.api.main:app --reload --host 0.0.0.0 --port 8000
 
 - Health check: `GET http://localhost:8000/health` (no auth). Returns `{"status":"ok","db":"ok","redis":"disabled"}` in default SQLite mode.
 - OpenAPI docs: `http://localhost:8000/docs`.
-- Web UI: `http://localhost:8000/ui/` (login with a key from `FORGE_API_KEYS`, default `dev-admin-key`).
+- Web UI: `http://localhost:8000/ui/` (login with a key from `FORGE_API_KEYS`, default `dev-admin-key`). When Cloudflare Access JWT auth is enabled, a request with a valid `Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie is already authenticated and skips the API-key login form. Invalid or missing JWTs still fall back to API-key login.
 
 ### MCP Stdio Server
 
@@ -211,6 +214,7 @@ Expected signal: all tests pass with exit code `0`. Tests isolate vaults and SQL
 - **Manual vault edits require reindex**: Symptom: newly edited Markdown files do not appear in search, API, UI, or MCP queries. Cause: the database holds a parsed projection of the vault. What to do: run `forge reindex <PROJECT_ID>` or call `forge_lint_and_reindex` (MCP `forge_write_doc`, `forge_create_work_order`, and `forge_ingest_spec` reindex automatically).
 - **Forge enforces work order status transitions**: Symptom: `forge wo status` or `forge_update_work_order_status` fails with `invalid_transition`. Cause: `WO_TRANSITIONS` in `forge/graph/schema.py` allows `backlog -> ready|blocked`, `ready -> in_progress|backlog|blocked`, `in_progress -> in_review|done|blocked|ready`, `in_review -> done|in_progress|blocked`, `blocked -> ready|backlog|in_progress`, and `done -> in_progress` (requires `reason`). What to do: follow the allowed transitions listed in the error message.
 - **MCP stdout must stay clean**: Symptom: an MCP client fails to parse JSON from `forge mcp serve`. Cause: writing non-JSON text to stdout breaks stdio JSON-RPC framing. What to do: send all diagnostic logging in MCP code paths to `sys.stderr`.
+- **Cloudflare Access JWT auth is opt-in**: Symptom: the UI still asks for an API key when the app is behind Cloudflare Access. Cause: `FORGE_CF_ACCESS_TEAM_DOMAIN` or `FORGE_CF_ACCESS_AUD` is unset. What to do: set both (the AUD is the Access application's Audience tag) and optionally `FORGE_CF_ACCESS_ALLOWED_EMAILS`. Forge verifies the `Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie against `https://<team>/cdn-cgi/access/certs` (RS256, audience, expiry, issuer, and the email allowlist). It does not trust the `Cf-Access-Authenticated-User-Email` header alone. Local CLI, MCP, and API-key login keep working when the JWT is missing or invalid.
 - **SQLite auto-bootstrap vs PostgreSQL migrations**: Symptom: missing tables when switching to PostgreSQL. Cause: `ensure_db_ready()` auto-creates tables only for SQLite URLs. What to do: run `alembic upgrade head` (or `forge db init` for local dev) after configuring a PostgreSQL `FORGE_DATABASE_URL`.
 
 ## Maintenance
