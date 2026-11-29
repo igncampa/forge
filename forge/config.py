@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     llm_review_model: str = "gpt-4.1-mini"
     embedding_model: str = "text-embedding-3-small"
     log_level: str = "INFO"
+    # Optional Cloudflare Access JWT auth. Enabled only when team domain and AUD are set.
+    cf_access_team_domain: str = ""
+    cf_access_aud: str = ""
+    cf_access_allowed_emails: str = ""
 
     @model_validator(mode="after")
     def _default_sqlite_url(self) -> Settings:

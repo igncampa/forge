@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from forge.agents.orchestrator import run_skill
 from forge.agents.skills_loader import list_skills
 from forge.api.deps import get_db
+from forge.auth.cf_access import authenticate_request
 from forge.config import get_settings
 from forge.graph import query as gq
 from forge.graph.schema import WO_STATUSES
@@ -89,7 +90,7 @@ def _html(request: Request, name: str, status_code: int = 200, **kwargs: Any) ->
 
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request) -> HTMLResponse:
-    if valid_key(request.cookies.get(COOKIE_NAME)):
+    if authenticate_request(request) or valid_key(request.cookies.get(COOKIE_NAME)):
         return RedirectResponse("/ui/", status_code=303)
     error = "Invalid API key" if request.query_params.get("error") else None
     return templates.TemplateResponse(
