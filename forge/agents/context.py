@@ -28,6 +28,7 @@ async def pack_context(
         "foundation_blueprint": 7,
         "work_order": 6,
         "feature_requirement": 5,
+        "artifact": 5,
         "overview_doc": 4,
         "phase": 1,
     }
