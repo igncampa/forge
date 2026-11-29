@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from forge.db.models import Alert, Edge, Entity, Project
+from forge.services.audit import record_audit
 
 
 @dataclass
@@ -91,6 +93,16 @@ async def neighbors(
             )
         ).scalars().all()
         next_frontier: set[uuid.UUID] = set()
+        other_ids = {
+            edge.dst_id if edge.src_id in frontier else edge.src_id for edge in edges
+        }
+        entities_by_id: dict[uuid.UUID, Entity] = {}
+        if other_ids:
+            ents = (
+                await session.execute(select(Entity).where(Entity.id.in_(other_ids)))
+            ).scalars().all()
+            entities_by_id = {e.id: e for e in ents}
+
         for edge in edges:
             if edge.src_id in frontier:
                 other_id = edge.dst_id
@@ -98,12 +110,7 @@ async def neighbors(
             else:
                 other_id = edge.src_id
                 direction = "in"
-            if other_id in visited and depth == 1:
-                # still show first hop even if later visited
-                pass
-            ent = (
-                await session.execute(select(Entity).where(Entity.id == other_id))
-            ).scalar_one_or_none()
+            ent = entities_by_id.get(other_id)
             if ent is None:
                 continue
             if other_id not in visited:
@@ -126,19 +133,53 @@ async def list_alerts(
     return list((await session.execute(stmt)).scalars().all())
 
 
+async def resolve_alert(
+    session: AsyncSession,
+    project_id: str,
+    alert_id: uuid.UUID,
+    *,
+    actor: str = "system",
+    note: str | None = None,
+) -> Alert | None:
+    alert = (
+        await session.execute(
+            select(Alert).where(Alert.project_id == project_id, Alert.id == alert_id)
+        )
+    ).scalar_one_or_none()
+    if alert is None:
+        return None
+    alert.status = "resolved"
+    alert.resolved_at = datetime.now(timezone.utc)
+    if note:
+        data = dict(alert.data or {})
+        data["resolve_note"] = note
+        alert.data = data
+    await record_audit(
+        session,
+        project_id=project_id,
+        action="alert.resolve",
+        actor=actor,
+        data={"alert_id": str(alert_id), **({"note": note} if note else {})},
+    )
+    await session.commit()
+    return alert
+
+
 async def orphan_work_orders(session: AsyncSession, project_id: str) -> list[Entity]:
     wos = await list_entities(session, project_id, type="work_order", limit=10_000)
-    orphans: list[Entity] = []
-    for wo in wos:
-        edge = (
+    if not wos:
+        return []
+    traced_ids = set(
+        (
             await session.execute(
-                select(Edge).where(
+                select(Edge.src_id).where(
                     Edge.project_id == project_id,
-                    Edge.src_id == wo.id,
                     Edge.type == "TRACES_TO",
+                    Edge.src_id.in_([w.id for w in wos]),
                 )
             )
-        ).scalars().first()
-        if edge is None:
-            orphans.append(wo)
-    return orphans
+        )
+        .scalars()
+        .all()
+    )
+    return [wo for wo in wos if wo.id not in traced_ids]

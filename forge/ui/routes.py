@@ -778,30 +778,9 @@ async def resolve_alert_ui(
     session: AsyncSession = Depends(get_db),
     _key: str = Depends(require_ui_auth),
 ) -> RedirectResponse:
-    from datetime import datetime, timezone
-
-    from sqlalchemy import select
-
-    from forge.db.models import Alert
-    from forge.services.audit import record_audit
-
-    alert = (
-        await session.execute(
-            select(Alert).where(Alert.project_id == project_id, Alert.id == alert_id)
-        )
-    ).scalar_one_or_none()
+    alert = await gq.resolve_alert(session, project_id, alert_id, actor="ui")
     if alert is None:
         return _flash_redirect(f"/ui/projects/{project_id}/alerts", "Alert not found", "err")
-    alert.status = "resolved"
-    alert.resolved_at = datetime.now(timezone.utc)
-    await record_audit(
-        session,
-        project_id=project_id,
-        action="alert.resolve",
-        actor="ui",
-        data={"alert_id": str(alert_id)},
-    )
-    await session.commit()
     return _flash_redirect(f"/ui/projects/{project_id}/alerts", "Alert resolved")
 
 

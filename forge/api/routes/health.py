@@ -12,7 +12,6 @@ router = APIRouter(tags=["health"])
 @router.get("/health")
 async def health() -> dict:
     db_ok = False
-    redis_ok = False
     try:
         async with async_session_factory()() as session:
             await session.execute(text("SELECT 1"))
@@ -20,17 +19,22 @@ async def health() -> dict:
     except Exception:
         db_ok = False
 
-    try:
-        import redis.asyncio as redis
-
-        client = redis.from_url(get_settings().redis_url)
+    redis_url = get_settings().redis_url.strip()
+    if not redis_url:
+        redis_status = "disabled"
+    else:
+        redis_status = "error"
         try:
-            pong = await client.ping()
-            redis_ok = bool(pong)
-        finally:
-            await client.aclose()
-    except Exception:
-        redis_ok = False
+            import redis.asyncio as redis
+
+            client = redis.from_url(redis_url)
+            try:
+                if await client.ping():
+                    redis_status = "ok"
+            finally:
+                await client.aclose()
+        except Exception:
+            redis_status = "error"
 
     status = "ok" if db_ok else "degraded"
-    return {"status": status, "db": "ok" if db_ok else "error", "redis": "ok" if redis_ok else "error"}
+    return {"status": status, "db": "ok" if db_ok else "error", "redis": redis_status}

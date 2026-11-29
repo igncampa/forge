@@ -46,8 +46,8 @@ WO_STATUSES = {"backlog", "ready", "in_progress", "in_review", "done", "blocked"
 WO_TRANSITIONS: dict[str, set[str]] = {
     "backlog": {"ready", "blocked"},
     "ready": {"in_progress", "backlog", "blocked"},
-    "in_progress": {"in_review", "blocked", "ready"},
+    "in_progress": {"in_review", "done", "blocked", "ready"},
     "in_review": {"done", "in_progress", "blocked"},
     "blocked": {"ready", "backlog", "in_progress"},
-    "done": {"in_progress"},  # reopen only
+    "done": {"in_progress"},  # reopen only (requires reason)
 }

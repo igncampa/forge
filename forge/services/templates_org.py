@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 from forge.config import Settings, get_settings
-from forge.vault.paths import project_path, validate_project_id
+from forge.vault.paths import project_path, safe_resolve, validate_project_id
 from forge.vault.templates import init_project
 
 SAFE_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
@@ -56,9 +56,10 @@ def promote_path(
             "template_id must be lowercase slug (letters, digits, _-)",
         )
     src_root = project_path(project_id, settings)
-    src = (src_root / relative_path).resolve()
-    if not str(src).startswith(str(src_root.resolve())):
-        raise TemplateError("invalid_path", "Path escapes project vault")
+    try:
+        src = safe_resolve(src_root, relative_path)
+    except ValueError as e:
+        raise TemplateError("invalid_path", "Path escapes project vault") from e
     if not src.exists():
         raise TemplateError("not_found", f"Source not found: {relative_path}")
 

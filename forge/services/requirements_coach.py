@@ -7,7 +7,6 @@ used by older tests/CLI/API.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +23,7 @@ from forge.coach.runtime import (
 from forge.coach.session import load_session as _load_session
 from forge.graph.sync import reindex_project
 from forge.services.audit import record_audit
-from forge.services.work_orders import next_wo_id, render_work_order_markdown
+from forge.services.work_orders import write_work_orders_batch
 from forge.vault.io import write_text_atomic
 from forge.vault.paths import project_path, safe_resolve
 
@@ -307,50 +306,8 @@ async def _apply_plan(
     actor: str,
 ) -> dict[str, Any]:
     root = project_path(project_id)
-    written_wos: list[dict] = []
+    written_wos = write_work_orders_batch(root, wos)
     written_bps: list[str] = []
-    used_ids: set[str] = set()
-
-    def _alloc_id(preferred: str | None) -> str:
-        if preferred and preferred not in used_ids:
-            existing = (
-                list((root / "work-orders").rglob(f"{preferred}.md"))
-                if (root / "work-orders").exists()
-                else []
-            )
-            if not existing:
-                used_ids.add(preferred)
-                return preferred
-        wo_id = next_wo_id(root)
-        while wo_id in used_ids:
-            m = re.search(r"WO-(\d+)", wo_id)
-            n = int(m.group(1)) + 1 if m else len(used_ids) + 1
-            wo_id = f"WO-{n:04d}"
-        used_ids.add(wo_id)
-        return wo_id
-
-    for i, wo in enumerate(wos, start=1):
-        wo_id = _alloc_id(wo.get("id"))
-        phase = int(wo.get("phase") or 1)
-        md = render_work_order_markdown(
-            wo_id=wo_id,
-            title=wo.get("title") or wo_id,
-            status=wo.get("status") or "backlog",
-            phase=phase,
-            order=int(wo.get("order") or i),
-            traces_to=list(wo.get("traces_to") or []),
-            summary=wo.get("summary") or "",
-            in_scope=list(wo.get("in_scope") or []),
-            out_of_scope=list(wo.get("out_of_scope") or []),
-            implementation_plan=list(wo.get("implementation_plan") or []),
-            blueprints=list(wo.get("blueprints") or []),
-            requirements_md=wo.get("requirements_md") or "",
-        )
-        phase_dir = root / "work-orders" / f"phase-{phase:02d}"
-        phase_dir.mkdir(parents=True, exist_ok=True)
-        path = phase_dir / f"{wo_id}.md"
-        write_text_atomic(path, md)
-        written_wos.append({"id": wo_id, "path": str(path.relative_to(root))})
 
     for bp in blueprints:
         rel = bp.get("path") or "blueprints/features/generated.md"

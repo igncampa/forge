@@ -127,20 +127,35 @@ def parse_vault(root: Path) -> ParseResult:
                 continue
             _parse_work_order(root, path, result)
 
-    # Artifacts (metadata only)
+    # Artifacts (index text/markdown content so ingested specs are searchable)
+    text_artifact_exts = {".md", ".txt", ".yaml", ".yml", ".json"}
     art = root / "artifacts"
     if art.is_dir():
         for path in sorted(art.rglob("*")):
             if path.is_file() and path.name != ".gitkeep":
                 rel = str(path.relative_to(root))
-                key = f"ART-{path.stem}"
+                art_rel = path.relative_to(art).with_suffix("")
+                slug_parts = [re.sub(r"[^A-Za-z0-9._-]+", "-", p) for p in art_rel.parts]
+                key = "ART-" + "-".join(p for p in slug_parts if p)
+                body_md = ""
+                title = path.name
+                if path.suffix.lower() in text_artifact_exts:
+                    try:
+                        raw_text = path.read_text(encoding="utf-8", errors="replace")
+                        body_md = raw_text[:100_000]
+                        for line in raw_text.splitlines():
+                            if line.startswith("# "):
+                                title = line[2:].strip()
+                                break
+                    except OSError:
+                        body_md = ""
                 result.entities.append(
                     ParsedEntity(
                         type="artifact",
                         external_key=key,
                         path=rel,
-                        title=path.name,
-                        body_md="",
+                        title=title,
+                        body_md=body_md,
                         data={"filename": path.name},
                     )
                 )

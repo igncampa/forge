@@ -115,28 +115,32 @@ async def _orphan_work_orders(session: AsyncSession, project_id: str) -> list[Dr
             select(Entity).where(Entity.project_id == project_id, Entity.type == "work_order")
         )
     ).scalars().all()
-    findings: list[DriftFinding] = []
-    for wo in wos:
-        edge = (
+    if not wos:
+        return []
+    traced_ids = set(
+        (
             await session.execute(
-                select(Edge).where(
+                select(Edge.src_id).where(
                     Edge.project_id == project_id,
-                    Edge.src_id == wo.id,
                     Edge.type == "TRACES_TO",
+                    Edge.src_id.in_([w.id for w in wos]),
                 )
             )
-        ).scalars().first()
-        if edge is None:
-            findings.append(
-                DriftFinding(
-                    check="orphan_wo",
-                    severity="warn",
-                    message=f"Work order {wo.external_key} has no TRACES_TO edges",
-                    entity_key=wo.external_key,
-                    data={"detail": "no_traces"},
-                )
-            )
-    return findings
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        DriftFinding(
+            check="orphan_wo",
+            severity="warn",
+            message=f"Work order {wo.external_key} has no TRACES_TO edges",
+            entity_key=wo.external_key,
+            data={"detail": "no_traces"},
+        )
+        for wo in wos
+        if wo.id not in traced_ids
+    ]
 
 
 async def _stale_traces(session: AsyncSession, project_id: str) -> list[DriftFinding]:

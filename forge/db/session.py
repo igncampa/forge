@@ -46,3 +46,6 @@ async def dispose_engine() -> None:
         await _engine.dispose()
         _engine = None
         _session_factory = None
+    from forge.db.bootstrap import reset_bootstrap_cache
+
+    reset_bootstrap_cache()

@@ -26,6 +26,6 @@ def safe_resolve(project_root: Path, relative: str | Path) -> Path:
     """Resolve a path under project_root; raise if escape attempted."""
     root = project_root.resolve()
     target = (root / relative).resolve()
-    if not str(target).startswith(str(root)):
+    if not target.is_relative_to(root):
         raise ValueError(f"Path escapes project root: {relative}")
     return target

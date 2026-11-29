@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,15 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from forge.agents.context import pack_context
 from forge.agents.skills_loader import load_skill
+from forge.coach.llm import parse_json_content
 from forge.config import get_settings
 from forge.db.models import AgentRun
+from forge.graph import query as gq
 from forge.graph.sync import reindex_project
-from forge.llm.base import LLMNotConfiguredError
 from forge.llm.openai_compat import get_llm_client
 from forge.services.audit import record_audit
-from forge.services.work_orders import next_wo_id, render_work_order_markdown
+from forge.services.work_orders import write_work_orders_batch
 from forge.vault.io import write_text_atomic
-from forge.vault.paths import project_path
+from forge.vault.paths import project_path, safe_resolve
 
 
 class ExtractedWorkOrder(BaseModel):
@@ -41,22 +41,6 @@ class ExtractedWorkOrder(BaseModel):
 
 class ExtractWorkOrdersOutput(BaseModel):
     work_orders: list[ExtractedWorkOrder]
-
-
-def _parse_json_content(text: str) -> dict:
-    text = text.strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if m:
-        return json.loads(m.group(1))
-    # last resort: first { to last }
-    start, end = text.find("{"), text.rfind("}")
-    if start >= 0 and end > start:
-        return json.loads(text[start : end + 1])
-    raise ValueError("Could not parse JSON from model output")
 
 
 async def run_skill(
@@ -91,7 +75,7 @@ async def run_skill(
                 raw = fixture
             run.model = "fixture"
         else:
-            seeds = _seed_keys(skill.id, input_data)
+            seeds = await _seed_keys(session, project_id, skill.id, input_data)
             context = await pack_context(session, project_id, seeds, depth=2)
             messages = [
                 {
@@ -114,14 +98,11 @@ async def run_skill(
             client = get_llm_client()
             settings = get_settings()
             run.model = settings.llm_model
-            try:
-                content = await client.complete(
-                    messages,
-                    response_format={"type": "json_object"},
-                )
-            except LLMNotConfiguredError:
-                raise
-            raw = _parse_json_content(content)
+            content = await client.complete(
+                messages,
+                response_format={"type": "json_object"},
+            )
+            raw = parse_json_content(content)
 
         validated = _validate_skill_output(skill.id, raw)
         run.output = validated
@@ -159,16 +140,19 @@ async def get_run(session: AsyncSession, project_id: str, run_id: uuid.UUID) -> 
     ).scalar_one_or_none()
 
 
-def _seed_keys(skill_id: str, input_data: dict) -> list[str]:
+async def _seed_keys(
+    session: AsyncSession, project_id: str, skill_id: str, input_data: dict
+) -> list[str]:
     seeds: list[str] = []
     for k in ("feature", "frd", "seed", "wo_id", "blueprint"):
         if input_data.get(k):
             seeds.append(str(input_data[k]))
     for k in input_data.get("seeds") or []:
         seeds.append(str(k))
-    if skill_id in {"extract_work_orders", "draft_blueprint", "write_requirements"}:
-        if not seeds:
-            seeds = ["FRD-checkout", "BP-F-checkout", "BP-G-foundation"]
+    if not seeds and skill_id in {"extract_work_orders", "draft_blueprint", "write_requirements"}:
+        ents = await gq.list_entities(session, project_id, limit=50)
+        for etype in ("feature_requirement", "feature_blueprint", "foundation_blueprint"):
+            seeds.extend(e.external_key for e in ents if e.type == etype)
     return seeds
 
 
@@ -179,7 +163,7 @@ def _validate_skill_output(skill_id: str, raw: dict) -> dict:
         except ValidationError as e:
             raise ValueError(f"Invalid extract_work_orders output: {e}") from e
         return model.model_dump()
-    # generic passthrough for other skills in M1
+    # generic passthrough for other skills
     if not isinstance(raw, dict):
         raise ValueError("Skill output must be a JSON object")
     return raw
@@ -190,33 +174,7 @@ async def _apply_skill_output(
 ) -> dict:
     root = project_path(project_id)
     if skill_id == "extract_work_orders":
-        written = []
-        phase = 1
-        for i, wo in enumerate(output.get("work_orders") or [], start=1):
-            wo_id = wo.get("id") or next_wo_id(root)
-            # ensure uniqueness if multiple without ids
-            if any(w["id"] == wo_id for w in written):
-                wo_id = next_wo_id(root)
-            md = render_work_order_markdown(
-                wo_id=wo_id,
-                title=wo.get("title") or wo_id,
-                status=wo.get("status") or "backlog",
-                phase=int(wo.get("phase") or phase),
-                order=int(wo.get("order") or i),
-                traces_to=wo.get("traces_to") or [],
-                summary=wo.get("summary") or "",
-                in_scope=wo.get("in_scope") or [],
-                out_of_scope=wo.get("out_of_scope") or [],
-                implementation_plan=wo.get("implementation_plan") or [],
-                blueprints=wo.get("blueprints") or [],
-                requirements_md=wo.get("requirements_md") or "",
-            )
-            phase_dir = root / "work-orders" / f"phase-{int(wo.get('phase') or phase):02d}"
-            phase_dir.mkdir(parents=True, exist_ok=True)
-            path = phase_dir / f"{wo_id}.md"
-            write_text_atomic(path, md)
-            written.append({"id": wo_id, "path": str(path.relative_to(root))})
-            # bump next id scan by writing file already done
+        written = write_work_orders_batch(root, output.get("work_orders") or [])
         return {"work_orders_written": written}
 
     if skill_id in {"write_requirements", "draft_blueprint"}:
@@ -226,9 +184,7 @@ async def _apply_skill_output(
         for f in files:
             rel = f["path"]
             content = f["content"]
-            path = root / rel
-            if not str(path.resolve()).startswith(str(root.resolve())):
-                raise ValueError(f"Path escapes project: {rel}")
+            path = safe_resolve(root, rel)
             write_text_atomic(path, content)
             written.append(rel)
         return {"files_written": written}

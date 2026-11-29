@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +12,7 @@ from rich.console import Console
 from rich.table import Table
 
 from forge.config import get_settings
+from forge.db.bootstrap import ensure_db_ready
 from forge.db.session import async_session_factory, dispose_engine
 from forge.graph import query as gq
 from forge.graph.sync import ensure_project_row, reindex_project
@@ -23,7 +25,14 @@ console = Console()
 
 
 def _run(coro):
-    return asyncio.run(coro)
+    async def _wrapped():
+        await ensure_db_ready()
+        try:
+            return await coro
+        finally:
+            await dispose_engine()
+
+    return asyncio.run(_wrapped())
 
 
 @app.callback()
@@ -120,10 +129,100 @@ def lint_cmd(
                 table.add_row(f"[{color}]{i.severity}[/{color}]", i.code, i.path, i.message)
             console.print(table)
     errors = [i for i in issues if i.severity == "error"]
-    if ci and errors:
+    if errors:
         raise typer.Exit(1)
-    if errors and not ci:
+
+
+@app.command("status")
+def status_cmd(
+    project_id: str = typer.Argument(...),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show project progress: entities, work orders by status, next ready WO, alerts, repos."""
+    from forge.index.git_repo import list_repos
+    from forge.services.work_orders import get_next_ready, list_work_orders
+
+    validate_project_id(project_id)
+    root = project_path(project_id)
+    if not root.exists():
+        console.print(f"[red]Project not found: {root}[/red]")
         raise typer.Exit(1)
+
+    async def _go():
+        async with async_session_factory()() as session:
+            proj = await gq.get_project(session, project_id)
+            counts = await gq.entity_counts(session, project_id)
+            wos = await list_work_orders(session, project_id)
+            nxt = await get_next_ready(session, project_id)
+            alerts = await gq.list_alerts(session, project_id, status="open")
+            repos = await list_repos(session, project_id)
+            return proj, counts, wos, nxt, alerts, repos
+
+    proj, counts, wos, nxt, alerts, repos = _run(_go())
+    by_status: dict[str, int] = {}
+    for w in wos:
+        by_status[w.status] = by_status.get(w.status, 0) + 1
+    lint_issues = lint_vault(root)
+    lint_errors = sum(1 for i in lint_issues if i.severity == "error")
+    lint_warns = sum(1 for i in lint_issues if i.severity == "warn")
+
+    payload = {
+        "project_id": project_id,
+        "name": proj.name if proj else project_id,
+        "path": str(root),
+        "entity_counts": counts,
+        "work_orders_total": len(wos),
+        "work_orders_by_status": by_status,
+        "next_ready": {"id": nxt.id, "title": nxt.title, "phase": nxt.phase} if nxt else None,
+        "open_alerts": len(alerts),
+        "lint_errors": lint_errors,
+        "lint_warnings": lint_warns,
+        "repos": [{"name": r.name, "status": r.status, "files": r.file_count} for r in repos],
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+
+    console.print(f"[bold]{payload['name']}[/bold] ({project_id}) · {root}")
+    console.print(
+        f"Work orders: total={len(wos)} · "
+        + (", ".join(f"{k}={v}" for k, v in sorted(by_status.items())) or "none")
+    )
+    if nxt:
+        console.print(f"Next ready: [green]{nxt.id}[/green] {nxt.title} (phase {nxt.phase})")
+    else:
+        console.print("Next ready: [yellow]none[/yellow]")
+    console.print(
+        f"Entities: {sum(counts.values())} · Open alerts: {len(alerts)} · "
+        f"Lint: {lint_errors} errors, {lint_warns} warnings · Repos: {len(repos)}"
+    )
+
+
+@app.command("ingest")
+def ingest_cmd(
+    project_id: str = typer.Argument(...),
+    source_path: Path = typer.Argument(..., help="Local spec file or directory to import"),
+    target: str = typer.Option("artifacts/spec", "--target", help="Target directory inside vault"),
+) -> None:
+    """Import markdown/text specification files into a project vault and reindex."""
+    from forge.services.spec_ingest import IngestError, ingest_spec
+
+    async def _go():
+        async with async_session_factory()() as session:
+            return await ingest_spec(
+                session, project_id, source_path, target_dir=target, actor="cli"
+            )
+
+    try:
+        summary = _run(_go())
+    except (IngestError, ValueError) as e:
+        msg = getattr(e, "message", str(e))
+        console.print(f"[red]{msg}[/red]")
+        raise typer.Exit(1) from e
+    console.print(
+        f"[green]Ingested[/green] {len(summary.files_copied)} file(s) into {project_id}/{summary.target_dir} "
+        f"(entities={summary.entities_upserted})"
+    )
 
 
 @app.command("reindex")
@@ -310,6 +409,43 @@ def wo_status(
     console.print(f"[green]{wo.id}[/green] → {wo.status}")
 
 
+@wo_app.command("create")
+def wo_create(
+    project_id: str = typer.Argument(...),
+    title: str = typer.Option(..., "--title", "-t"),
+    status: str = typer.Option("ready", "--status"),
+    phase: int = typer.Option(1, "--phase"),
+    order: Optional[int] = typer.Option(None, "--order"),
+    summary: str = typer.Option("", "--summary"),
+    trace: Optional[list[str]] = typer.Option(None, "--trace", help="Entity keys to trace to"),
+    wo_id: Optional[str] = typer.Option(None, "--id", help="Optional explicit WO-NNNN"),
+) -> None:
+    """Create a new work order in the project vault and reindex."""
+    from forge.services.work_orders import WorkOrderError, create_work_order
+
+    async def _go():
+        async with async_session_factory()() as session:
+            return await create_work_order(
+                session,
+                project_id,
+                title=title,
+                wo_id=wo_id,
+                status=status,
+                phase=phase,
+                order=order,
+                traces_to=list(trace or []),
+                summary=summary,
+                actor="cli",
+            )
+
+    try:
+        wo = _run(_go())
+    except WorkOrderError as e:
+        console.print(f"[red]{e.code}: {e.message}[/red]")
+        raise typer.Exit(1) from e
+    console.print(f"[green]Created[/green] {wo.id} ({wo.status}) at {wo.path}")
+
+
 @wo_app.command("next")
 def wo_next(
     project_id: str = typer.Argument(...),
@@ -373,12 +509,15 @@ app.add_typer(mcp_app, name="mcp")
 
 @mcp_app.command("serve")
 def mcp_serve(
-    project: str = typer.Option(..., "--project", help="Default project id"),
+    project: Optional[str] = typer.Option(
+        None, "--project", help="Optional default project id (can also pass project_id per tool call)"
+    ),
 ) -> None:
     """Run MCP stdio server for coding agents."""
     from forge.mcp.server import serve_mcp
 
-    validate_project_id(project)
+    if project:
+        validate_project_id(project)
     asyncio.run(serve_mcp(project))
 
 
@@ -582,40 +721,13 @@ def alerts_resolve(
     alert_id: str = typer.Argument(...),
     note: Optional[str] = typer.Option(None, "--note"),
 ) -> None:
-    from datetime import datetime, timezone
     from uuid import UUID
-
-    from sqlalchemy import select
-
-    from forge.db.models import Alert
-    from forge.services.audit import record_audit
 
     async def _go():
         async with async_session_factory()() as session:
-            alert = (
-                await session.execute(
-                    select(Alert).where(
-                        Alert.project_id == project_id, Alert.id == UUID(alert_id)
-                    )
-                )
-            ).scalar_one_or_none()
-            if alert is None:
-                return None
-            alert.status = "resolved"
-            alert.resolved_at = datetime.now(timezone.utc)
-            if note:
-                data = dict(alert.data or {})
-                data["resolve_note"] = note
-                alert.data = data
-            await record_audit(
-                session,
-                project_id=project_id,
-                action="alert.resolve",
-                actor="cli",
-                data={"alert_id": alert_id, "note": note},
+            return await gq.resolve_alert(
+                session, project_id, UUID(alert_id), actor="cli", note=note
             )
-            await session.commit()
-            return alert
 
     alert = _run(_go())
     if alert is None:
@@ -902,19 +1014,20 @@ def agent_prompt_cmd(
         help="Absolute path where the agent should write code",
     ),
 ) -> None:
-    """Print the autonomous drain-the-queue prompt for a coding agent with shell access."""
-    from forge.config import get_settings
-
+    """Print the autonomous drain-the-queue prompt for a coding agent."""
     settings = get_settings()
     tpl = settings.templates_dir / "agent-autonomous-loop.md"
     if not tpl.exists():
         console.print(f"[red]Missing template: {tpl}[/red]")
         raise typer.Exit(1)
+    forge_bin = Path(sys.executable).parent / "forge"
+    bin_str = str(forge_bin) if forge_bin.exists() else f"{sys.executable} -m forge"
     text = tpl.read_text(encoding="utf-8")
     text = text.replace("PROJECT_ID", project_id)
     text = text.replace("APP_REPO_PATH", app_repo)
-    # also replace in fenced examples if any leftover tokens
-    text = text.replace("**PROJECT_ID**", f"**{project_id}**")
+    text = text.replace("FORGE_HOME_PATH", str(settings.package_root))
+    text = text.replace("FORGE_DATA_PATH", str(settings.data_dir.resolve()))
+    text = text.replace("FORGE_BIN_PATH", bin_str)
     console.print(text)
 
 

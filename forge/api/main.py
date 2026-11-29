@@ -9,6 +9,7 @@ from fastapi.responses import RedirectResponse
 from forge import __version__
 from forge.api.routes import agents, coach, feedback, health, org, projects, repos, work_orders
 from forge.config import get_settings
+from forge.db.bootstrap import ensure_db_ready
 from forge.db.session import dispose_engine
 from forge.ui.routes import mount_ui
 
@@ -16,6 +17,7 @@ from forge.ui.routes import mount_ui
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     get_settings().ensure_dirs()
+    await ensure_db_ready()
     yield
     await dispose_engine()
 

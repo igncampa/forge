@@ -11,7 +11,7 @@ from forge.db.models import Entity
 from forge.graph.schema import WO_STATUSES, WO_TRANSITIONS
 from forge.graph.sync import reindex_project
 from forge.services.audit import record_audit
-from forge.vault.io import load_frontmatter, write_frontmatter
+from forge.vault.io import load_frontmatter, write_frontmatter, write_text_atomic
 from forge.vault.paths import project_path, safe_resolve
 from forge.vault.templates import load_project_config
 
@@ -122,9 +122,10 @@ async def update_status(
     current = str((ent.data or {}).get("status") or "backlog")
     allowed = WO_TRANSITIONS.get(current, set())
     if new_status not in allowed:
+        allowed_str = ", ".join(sorted(allowed)) or "none"
         raise WorkOrderError(
             "invalid_transition",
-            f"Cannot transition {wo_id} from '{current}' to '{new_status}'",
+            f"Cannot transition {wo_id} from '{current}' to '{new_status}'. Allowed: {allowed_str}",
         )
 
     if new_status in {"ready", "in_progress"} and _require_trace(config):
@@ -266,6 +267,138 @@ order: {order}
 
 {e2e}
 """
+
+
+def _alloc_wo_id(root: Path, preferred: str | None, used: set[str]) -> str:
+    if preferred:
+        candidate = preferred.strip()
+        if not re.fullmatch(r"WO-\d{1,6}", candidate):
+            raise WorkOrderError(
+                "invalid_id",
+                f"Invalid work order id '{preferred}'. Use format WO-0001.",
+            )
+        if candidate not in used:
+            existing = (
+                list((root / "work-orders").rglob(f"{candidate}.md"))
+                if (root / "work-orders").exists()
+                else []
+            )
+            if not existing:
+                used.add(candidate)
+                return candidate
+    wo_id = next_wo_id(root)
+    while wo_id in used:
+        m = WO_NUM_RE.search(wo_id)
+        n = int(m.group(1)) + 1 if m else len(used) + 1
+        wo_id = f"WO-{n:04d}"
+    used.add(wo_id)
+    return wo_id
+
+
+def write_work_orders_batch(
+    root: Path,
+    work_orders: list[dict],
+) -> list[dict[str, str]]:
+    """Write a batch of work-order dicts to the vault and return written descriptors."""
+    written: list[dict[str, str]] = []
+    used: set[str] = set()
+    for i, wo in enumerate(work_orders, start=1):
+        status = str(wo.get("status") or "backlog")
+        if status not in WO_STATUSES:
+            raise WorkOrderError("invalid_status", f"Unknown status '{status}'")
+        wo_id = _alloc_wo_id(root, wo.get("id"), used)
+        phase = int(wo.get("phase") or 1)
+        md = render_work_order_markdown(
+            wo_id=wo_id,
+            title=wo.get("title") or wo_id,
+            status=status,
+            phase=phase,
+            order=int(wo.get("order") or i),
+            assignees=list(wo.get("assignees") or []),
+            traces_to=list(wo.get("traces_to") or []),
+            summary=wo.get("summary") or "",
+            in_scope=list(wo.get("in_scope") or []),
+            out_of_scope=list(wo.get("out_of_scope") or []),
+            implementation_plan=list(wo.get("implementation_plan") or []),
+            blueprints=list(wo.get("blueprints") or []),
+            requirements_md=wo.get("requirements_md") or "",
+            e2e_tests_md=wo.get("e2e_tests_md") or "",
+        )
+        phase_dir = root / "work-orders" / f"phase-{phase:02d}"
+        phase_dir.mkdir(parents=True, exist_ok=True)
+        path = phase_dir / f"{wo_id}.md"
+        write_text_atomic(path, md)
+        written.append({"id": wo_id, "path": str(path.relative_to(root))})
+    return written
+
+
+async def create_work_order(
+    session: AsyncSession,
+    project_id: str,
+    *,
+    title: str,
+    wo_id: str | None = None,
+    status: str = "ready",
+    phase: int = 1,
+    order: int | None = None,
+    assignees: list[str] | None = None,
+    traces_to: list[str] | None = None,
+    summary: str = "",
+    in_scope: list[str] | None = None,
+    out_of_scope: list[str] | None = None,
+    requirements_md: str = "",
+    blueprints: list[str] | None = None,
+    implementation_plan: list[str] | None = None,
+    e2e_tests_md: str = "",
+    actor: str = "system",
+) -> WorkOrderView:
+    root = project_path(project_id)
+    if not root.exists():
+        raise WorkOrderError("not_found", f"Project vault not found: {project_id}")
+    if status not in WO_STATUSES:
+        raise WorkOrderError("invalid_status", f"Unknown status '{status}'")
+    if not title or not title.strip():
+        raise WorkOrderError("invalid_title", "Work order title is required")
+
+    if order is None:
+        existing = await list_work_orders(session, project_id, phase=phase)
+        order = max((w.order or 0 for w in existing), default=0) + 1
+
+    written = write_work_orders_batch(
+        root,
+        [
+            {
+                "id": wo_id,
+                "title": title.strip(),
+                "status": status,
+                "phase": phase,
+                "order": order,
+                "assignees": assignees or [],
+                "traces_to": traces_to or [],
+                "summary": summary,
+                "in_scope": in_scope or [],
+                "out_of_scope": out_of_scope or [],
+                "requirements_md": requirements_md,
+                "blueprints": blueprints or [],
+                "implementation_plan": implementation_plan or [],
+                "e2e_tests_md": e2e_tests_md,
+            }
+        ],
+    )
+    created_id = written[0]["id"]
+    await reindex_project(session, project_id)
+    await record_audit(
+        session,
+        project_id=project_id,
+        action="wo.create",
+        actor=actor,
+        entity_key=created_id,
+        data={"path": written[0]["path"], "status": status, "phase": phase},
+    )
+    await session.commit()
+    view = await get_work_order(session, project_id, created_id)
+    assert view is not None
+    return view
 
 
 def _to_view(ent: Entity) -> WorkOrderView:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,8 +17,8 @@ class Settings(BaseSettings):
 
     env: str = "dev"
     data_dir: Path = Path("./data")
-    database_url: str = "postgresql+asyncpg://forge:forge@localhost:5432/forge"
-    redis_url: str = "redis://localhost:6379/0"
+    database_url: str = ""
+    redis_url: str = ""
     api_host: str = "0.0.0.0"
     api_port: int = 8000
     api_keys: str = Field(default="dev-admin-key", description="Comma-separated API keys")
@@ -28,6 +28,13 @@ class Settings(BaseSettings):
     llm_review_model: str = "gpt-4.1-mini"
     embedding_model: str = "text-embedding-3-small"
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def _default_sqlite_url(self) -> Settings:
+        if not self.database_url.strip():
+            db_path = (self.data_dir / "forge.db").resolve()
+            self.database_url = f"sqlite+aiosqlite:///{db_path}"
+        return self
 
     @property
     def api_key_list(self) -> list[str]:

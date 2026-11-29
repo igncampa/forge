@@ -150,6 +150,7 @@ async def reindex_project(session: AsyncSession, project_id: str) -> ReindexSumm
                 return eid
         return None
 
+    seen_edges: set[tuple[uuid.UUID, uuid.UUID, str]] = set()
     for edge in parsed.edges:
         src = resolve(edge.src_key)
         dst = resolve(edge.dst_key)
@@ -158,6 +159,10 @@ async def reindex_project(session: AsyncSession, project_id: str) -> ReindexSumm
                 f"Unresolved edge {edge.type}: {edge.src_key} -> {edge.dst_key}"
             )
             continue
+        edge_key = (src, dst, edge.type)
+        if edge_key in seen_edges:
+            continue
+        seen_edges.add(edge_key)
         session.add(
             Edge(
                 id=uuid.uuid4(),
@@ -187,20 +192,22 @@ async def _orphan_work_orders(session: AsyncSession, project_id: str) -> list[En
             select(Entity).where(Entity.project_id == project_id, Entity.type == "work_order")
         )
     ).scalars().all()
-    orphans: list[Entity] = []
-    for wo in wos:
-        edge = (
+    if not wos:
+        return []
+    traced_ids = set(
+        (
             await session.execute(
-                select(Edge).where(
+                select(Edge.src_id).where(
                     Edge.project_id == project_id,
-                    Edge.src_id == wo.id,
                     Edge.type == "TRACES_TO",
+                    Edge.src_id.in_([w.id for w in wos]),
                 )
             )
-        ).scalars().first()
-        if edge is None:
-            orphans.append(wo)
-    return orphans
+        )
+        .scalars()
+        .all()
+    )
+    return [wo for wo in wos if wo.id not in traced_ids]
 
 
 async def _sync_lint_alerts(session: AsyncSession, project_id: str, issues: list) -> None:
