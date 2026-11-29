@@ -310,21 +310,6 @@ async def create_frd_ui(
     )
 
 
-def _list_req_files(project_id: str) -> list[str]:
-    root = project_path(project_id)
-    files: list[str] = []
-    if not root.exists():
-        return files
-    for sub in ("requirements", "overview"):
-        d = root / sub
-        if d.is_dir():
-            for p in sorted(d.rglob("*.md")):
-                if p.name == ".gitkeep":
-                    continue
-                files.append(str(p.relative_to(root)))
-    return files
-
-
 def _llm_configured() -> bool:
     s = get_settings()
     return bool(s.llm_api_key and s.llm_base_url)
