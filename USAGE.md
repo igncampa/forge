@@ -43,10 +43,9 @@ You can be sloppy at first. A bad short work order is better than no work order.
 ### Step 1 — Open a terminal and start Forge
 
 ```bash
-cd /home/webmaster/forge
-source /home/webmaster/polybot/venv/bin/activate
+cd /path/to/forge
+source .venv/bin/activate
 
-forge db init
 forge demo reset
 
 uvicorn forge.api.main:app --reload --host 0.0.0.0 --port 8000
@@ -54,9 +53,8 @@ uvicorn forge.api.main:app --reload --host 0.0.0.0 --port 8000
 
 Leave that terminal running.
 
-> If `forge` is not on your PATH, use the full path:  
-> `/home/webmaster/polybot/venv/bin/forge`  
-> and the same for `uvicorn` from that venv.
+> Forge defaults to SQLite at `<FORGE_DATA_DIR>/forge.db` and creates tables automatically.
+> If `forge` is not on your PATH, call `.venv/bin/forge` directly.
 
 ### Step 2 — Open the UI
 
@@ -82,8 +80,8 @@ That’s the core product. Everything else is optional.
 New terminal:
 
 ```bash
-cd /home/webmaster/forge
-source /home/webmaster/polybot/venv/bin/activate
+cd /path/to/forge
+source .venv/bin/activate
 
 forge wo list demo
 forge mcp call demo forge_get_work_order --args '{"wo_id":"WO-0001"}'
@@ -120,7 +118,7 @@ Use this when the coding agent **can execute shell commands**. The agent (not yo
 | **Start work** | Set status → `in_progress` |
 | **Finished implementation** | Set status → `done` (fully unsupervised) **or** `in_review` (human gate before done) |
 | **App repo** | Where code is written (not inside the Forge vault) |
-| **Forge dir** | `/home/webmaster/forge` — only for `forge` CLI commands |
+| **Forge dir** | Your Forge checkout (e.g. `/path/to/forge`) — only for `forge` CLI commands |
 
 Default policy below uses **`done`** so the agent can clear the queue without you. To keep a human gate, tell the agent to use `in_review` instead of `done`.
 
@@ -133,8 +131,8 @@ Default policy below uses **`done`** so the agent can clear the queue without yo
 
 ```bash
 # Example env for the agent (adjust paths)
-export FORGE_DIR=/home/webmaster/forge
-export FORGE_BIN=/home/webmaster/polybot/venv/bin/forge
+export FORGE_DIR=/path/to/forge
+export FORGE_BIN="$FORGE_DIR/.venv/bin/forge"
 export FORGE_PROJECT=demo   # or your project id
 export APP_REPO=/path/to/your/app/repo
 ```
@@ -142,8 +140,8 @@ export APP_REPO=/path/to/your/app/repo
 Always run `forge` with:
 
 ```bash
-cd "$FORGE_DIR" && source /home/webmaster/polybot/venv/bin/activate
-# or invoke $FORGE_BIN with cwd $FORGE_DIR so .env and data/ resolve
+cd "$FORGE_DIR" && source .venv/bin/activate
+# or set FORGE_DATA_DIR="$FORGE_DIR/data" FORGE_DATABASE_URL=""
 ```
 
 ### Commands the agent should use
@@ -202,54 +200,13 @@ LOOP:
 
 ### Copy-paste prompt for your agent
 
-Paste this as the agent’s task/system instruction (fill in the three placeholders):
+Generate a filled prompt for your local paths with:
 
-```markdown
-You are an autonomous implementer for Forge project **PROJECT_ID**.
-
-Forge home: `/home/webmaster/forge`
-Forge CLI: run from that directory with the venv activated
-  (`source /home/webmaster/polybot/venv/bin/activate`), or use
-  `/home/webmaster/polybot/venv/bin/forge` with cwd `/home/webmaster/forge`.
-App repo (write all product code here): **APP_REPO_PATH**
-
-## Goal
-Drain the ready work-order queue: repeatedly pull the top ready item, implement it,
-mark it done, until `forge_get_next_work_order` returns nothing.
-
-## Loop
-1. `forge mcp call PROJECT_ID forge_get_next_work_order`
-2. If no work order → stop and summarize what you shipped.
-3. Note `id` (e.g. WO-0001). Run:
-   `forge wo status PROJECT_ID <id> in_progress`
-4. Read the full JSON (body_md + context). That is your only scope.
-5. In APP_REPO_PATH, implement the work order. Do not expand scope.
-6. Run project tests if present.
-7. `forge wo status PROJECT_ID <id> done`
-8. Optionally:
-   `forge mcp call PROJECT_ID forge_append_execution_log --args '{"wo_id":"<id>","message":"..."}'`
-9. Go to step 1.
-
-## Rules
-- One WO at a time. Never start a second WO before finishing (done) the current one.
-- Prefer small commits in the app repo per WO.
-- If acceptance criteria cannot be met without a product decision, call
-  forge_report_assumption and set status `blocked`, then continue to the next ready WO
-  OR stop if the queue depends on it — state which you chose.
-- Do not edit Forge vault markdown unless a WO explicitly says to.
-- Do not mark `done` if tests you can run are failing.
-
-## Status reference
-backlog → ready → in_progress → in_review → done
-(also blocked from several states)
-
-For this run: use **done** as the terminal status after successful implementation
-(not in_review), so the queue can fully drain without a human.
+```bash
+forge agent-prompt <PROJECT_ID> --app-repo /path/to/your/app/repo
 ```
 
-A durable copy of this prompt also lives at:
-
-`templates/agent-autonomous-loop.md`
+The template lives at `templates/agent-autonomous-loop.md` and works with both the MCP server (`forge mcp serve`) and CLI equivalents.
 
 ### Human checklist before you walk away
 
@@ -294,7 +251,7 @@ Or in the UI: **Projects → Create** (optionally check “sample”).
 Open the UI → your project, or edit files under:
 
 ```text
-/home/webmaster/forge/data/projects/my-tool/
+data/projects/my-tool/
 ```
 
 #### Minimum viable content
@@ -678,13 +635,16 @@ forge db init
 forge demo reset
 forge version
 
-# Projects
+# Projects & specs
 forge init <project>
 forge init <project> --with-sample
+forge ingest <project> /path/to/spec-dir
+forge status <project>
 forge reindex <project>
 forge lint <project>
 
 # Work orders
+forge wo create <project> --title "Slice title" --status ready --phase 1 --trace REQ-CORE-001
 forge wo list <project>
 forge wo next <project>
 forge wo status <project> WO-0001 ready
@@ -692,14 +652,13 @@ forge wo status <project> WO-0001 in_progress
 forge wo status <project> WO-0001 in_review
 forge wo status <project> WO-0001 done
 
-# Agent context / autonomous loop (shell access)
-forge mcp call <project> forge_get_next_work_order
+# Agent context / MCP server
+forge mcp serve                      # multi-project MCP stdio server
+forge mcp serve --project <project>  # MCP stdio server pinned to one default project
+forge mcp call <project> forge_get_project_status
+forge mcp call <project> forge_get_next_work_order --args '{"claim":true}'
 forge mcp call <project> forge_get_work_order --args '{"wo_id":"WO-0001"}'
-forge wo status <project> WO-0001 in_progress
-forge wo status <project> WO-0001 done
 forge agent-prompt <project> --app-repo /path/to/app
-forge mcp serve --project <project>
-# Full loop: see "Autonomous agent loop" above
 
 # Code + drift
 forge repo add <project> /path/to/app --name app
@@ -724,7 +683,7 @@ uvicorn forge.api.main:app --reload --host 0.0.0.0 --port 8000
 
 ## Common gotchas
 
-1. **Wrong directory** — run commands from `/home/webmaster/forge` so `.env` and `./data` resolve.
+1. **Wrong directory** — run commands from your Forge checkout root (or set `FORGE_DATA_DIR` and `FORGE_DATABASE_URL=""`) so vaults and the SQLite database resolve.
 2. **Wrong Python env** — activate the venv where `forge` is installed.
 3. **Forgot reindex** — after editing markdown by hand, run `forge reindex <project>` (UI “Save & reindex” does this).
 4. **No ready work orders** — agent “next” is empty until a WO has `status: ready`.

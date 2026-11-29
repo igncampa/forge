@@ -1,271 +1,227 @@
 # Forge
 
-Internal **Software Factory** harness — a self-hosted alignment control plane for building software with coding agents.
+## Purpose
 
-Inspired by [8090 Software Factory](https://www.8090.ai/), implemented as a lite, single-tenant system:
+Forge is a local alignment control plane for building software with coding agents.
+It stores requirements, blueprints, work orders, and specifications as versioned Markdown in a project vault, and indexes them into a relational knowledge graph.
 
-- **Markdown vault** = source of truth for requirements, blueprints, work orders  
-- **PostgreSQL** = knowledge graph index + alerts  
-- **Redis** = job queue (Milestone 1+)  
-- **FastAPI** = HTTP API  
-- **CLI** = primary operator interface  
-- **MCP** = coding-agent interface (Milestone 1)
+Sub-goals:
 
-## Docs
+- Keep Markdown files in `data/projects/<project_id>/` as the single source of truth.
+- Index vault entities, edges, alerts, and local code symbols into SQLite (default) or PostgreSQL.
+- Expose one consistent workflow across the CLI (`forge`), the HTTP API and lite UI (`uvicorn forge.api.main:app`), and the MCP stdio server (`forge mcp serve`).
+- Let coding agents create projects, import external specifications, create and claim work orders, log execution notes, and check traceability through MCP.
 
-- **How to use Forge (start here): [USAGE.md](./USAGE.md)**
-- **Knowledge graph (concepts & links): [docs/KNOWLEDGE_GRAPH.md](./docs/KNOWLEDGE_GRAPH.md)**
-  - Machine-readable: [docs/forge-knowledge-graph.json](./docs/forge-knowledge-graph.json)
-  - Graphviz DOT: [docs/forge-knowledge-graph.dot](./docs/forge-knowledge-graph.dot)
-- Product / architecture: `../INTERNAL_SOFTWARE_FACTORY_SPEC.md` (also `docs/SPEC.md`)
-- Step-by-step build plan: `../FORGE_IMPLEMENTATION_GUIDE.md` (also `docs/IMPLEMENTATION.md`)
+Non-goals:
 
-## Stack
+- Forge does not host application source code inside project vaults. Application code stays in its own repository.
+- Forge does not run an LLM loop on its own unless you explicitly invoke `forge coach` or `forge agents run`.
 
-- Python 3.12+
-- FastAPI
-- PostgreSQL 16
-- Redis 7
+## Architecture
 
-## Quick start (Milestone 0)
+Forge separates tracked source code and templates from gitignored local vaults and databases.
 
-```bash
-cd forge
-cp .env.example .env
-# Option A: SQLite (zero infra) — already set if you keep:
-#   FORGE_DATABASE_URL=sqlite+aiosqlite:///./data/forge.db
-# Option B: Postgres + Redis
-#   docker compose up -d
-#   set FORGE_DATABASE_URL=postgresql+asyncpg://forge:forge@localhost:5432/forge
-#   alembic upgrade head
-
-python3 -m venv .venv && source .venv/bin/activate   # or use any Python 3.12+ env
-pip install -e ".[dev]"
-forge db init          # creates tables (use alembic for Postgres prod)
-
-forge init demo --with-sample
-forge lint demo
-forge reindex demo
-forge graph show demo --seed WO-0001
-
-uvicorn forge.api.main:app --reload
-# GET http://localhost:8000/health
-# GET http://localhost:8000/projects  (header X-API-Key: dev-admin-key)
+```text
+forge/
+  config.py              Pydantic settings (FORGE_* env vars; defaults to SQLite under data_dir)
+  cli/main.py            Typer CLI entry point (`forge` and `python -m forge`)
+  vault/                 Vault path safety, atomic file I/O, Markdown parser, project scaffolds
+  lint/rules.py          Structural lint checks for FRDs, blueprints, and work orders
+  graph/                 Entity/edge schema, vault-to-DB sync, graph queries, alert resolution
+  services/              Work order lifecycle, spec ingestion, audit log, feedback, org templates
+  index/                 Local/remote Git repo sync, regex symbol extraction, hybrid search, drift scan
+  mcp/                   JSON-RPC 2.0 MCP stdio server (`server.py`) and 16 tools (`tools.py`)
+  agents/                Context packer, skill loader, fixture/LLM skill runner
+  coach/                 Multi-mode interactive coach (requirements, blueprints, work_orders, feedback, agent)
+  llm/                   OpenAI-compatible HTTP client and offline NullLLM
+  api/                   FastAPI app (`main.py`), API-key auth (`deps.py`), REST routers (`routes/`)
+  ui/                    Server-rendered Jinja2 UI mounted at `/ui/` with cookie auth
+templates/               Skill prompts, coach system prompts, autonomous agent loop prompt
+tests/                   Pytest suite (unit, API, UI, CLI, and subprocess MCP stdio tests)
+docs/                    Product spec, implementation guide, knowledge graph diagrams
+USAGE.md                 Human walkthrough and command cheat sheet
+CHANGELOG.md             Consumer-visible changes
+IMPROVEMENTS.md          Summary of recent architecture, MCP, and workflow improvements
 ```
 
-## CLI
+Storage boundaries:
 
-| Command | Purpose |
-|---|---|
-| `forge init <id> [--with-sample] [--force]` | Create vault |
-| `forge lint <id> [--ci]` | Structural lint |
-| `forge reindex <id>` | Vault → graph |
-| `forge graph show <id> [--seed KEY]` | Inspect graph |
-| `forge graph orphans <id>` | WOs without TRACES_TO |
-| `forge demo reset` | Reset sample project |
+- Tracked source and config: `forge/`, `templates/`, `tests/`, `docs/`, `pyproject.toml`, `.env.example`, `alembic.ini`.
+- Local runtime state (gitignored under `data/`): project vaults in `data/projects/<project_id>/`, cloned repos in `data/repos/<project_id>/`, SQLite database at `<FORGE_DATA_DIR>/forge.db` (unless `FORGE_DATABASE_URL` overrides it).
+- Optional PostgreSQL container config: `docker-compose.yml` and Alembic migrations in `forge/db/migrations/`.
 
-## API (M0)
+## Task Map
 
-| Method | Path | Auth |
+| Intent | Start here | Verification target |
 |---|---|---|
-| GET | `/health` | no |
-| GET/POST | `/projects` | `X-API-Key` |
-| GET | `/projects/{id}` | yes |
-| POST | `/projects/{id}/reindex` | yes |
-| GET | `/projects/{id}/entities` | yes |
-| GET | `/projects/{id}/entities/{key}` | yes |
-| GET | `/projects/{id}/graph?seed=` | yes |
-| GET | `/projects/{id}/alerts` | yes |
+| Change MCP protocol handling or framing | `forge/mcp/server.py` | `tests/test_mcp_stdio.py` |
+| Add or change MCP tools | `forge/mcp/tools.py` | `tests/test_mcp_stdio.py`, `tests/test_mcp_tools.py` |
+| Change work order creation or status machine | `forge/services/work_orders.py`, `forge/graph/schema.py` | `tests/test_status_machine.py`, `tests/test_hardening.py` |
+| Change spec import behavior | `forge/services/spec_ingest.py` | `tests/test_mcp_stdio.py`, `tests/test_hardening.py` |
+| Change Markdown parsing or vault lint rules | `forge/vault/parser.py`, `forge/lint/rules.py` | `tests/test_parser.py`, `tests/test_lint.py` |
+| Change graph sync, queries, or alerts | `forge/graph/sync.py`, `forge/graph/query.py` | `tests/test_graph_sync.py`, `tests/test_hardening.py` |
+| Change code indexing, search, or drift checks | `forge/index/git_repo.py`, `forge/index/symbols.py`, `forge/index/drift.py` | `tests/test_repo_index.py`, `tests/test_symbols.py`, `tests/test_drift_ci.py` |
+| Change CLI commands | `forge/cli/main.py` | `tests/test_hardening.py` |
+| Change REST API routes or auth | `forge/api/main.py`, `forge/api/routes/` | `tests/test_api_health.py`, `tests/test_hardening.py`, `tests/test_feedback.py` |
+| Change web UI routes or templates | `forge/ui/routes.py`, `forge/ui/templates/` | `tests/test_ui.py` |
+| Change coach modes or skill runner | `forge/coach/`, `forge/agents/orchestrator.py` | `tests/test_general_coach.py`, `tests/test_requirements_coach.py`, `tests/test_skills.py` |
+| Change org templates or cross-project search | `forge/services/templates_org.py`, `forge/services/cross_search.py` | `tests/test_org_templates.py` |
 
-Default key: `dev-admin-key` (from `.env`).
+## Functionality
 
-## Layout
+### Prerequisites and Setup
 
-```
-forge/                 Python package
-templates/             Vault + skill templates
-data/projects/         Project vaults (gitignored content)
-tests/                 Pytest suite
-```
-
-## Milestone status
-
-- [x] **M0** Foundations — vault, parser, lint, graph sync, CLI, thin API  
-- [x] **M1** Agents + MCP + work order status machine  
-- [x] **M2** Code index + drift + CI  
-- [x] **M3** Lite web UI  
-- [x] **M4** Feedback + multi-project templates  
-
-**v1 complete** for the lite internal software factory harness.
-
-### Autonomous agent loop (shell access)
-
-Agents that can run terminal commands can drain the **ready** queue without you
-running `forge wo status` by hand. See **[USAGE.md — Autonomous agent loop](./USAGE.md#autonomous-agent-loop-agent-runs-the-cli)**.
+Forge requires Python 3.12 or newer.
+Run commands in `bash` from the repository root (`/home/desktop/Documents/forge` on this host, or your checkout path `<FORGE_ROOT>`).
 
 ```bash
-# Print a filled prompt to paste into your agent
-forge agent-prompt my-project --app-repo /path/to/app/repo
-
-# Or use the template
-# templates/agent-autonomous-loop.md
+uv venv .venv
+uv pip install --python .venv/bin/python -e ".[dev]"
+source .venv/bin/activate
 ```
 
-Core loop: `forge_get_next_work_order` → `in_progress` → implement in app repo → `done` → repeat until empty.
-
-### General Coach (modes + editable system prompts)
-
-UI: **Overview → Open Coach** (or sidebar **Coach**)
-
-Modes: `requirements` · `blueprints` · `work_orders` · `feedback` · `agent`  
-Each mode shows an editable system prompt (save per project or reset to default).
-
-**Context pack** (dropdown under *What Grok sees*):
-
-- Not chat history — Forge **reads vault files** and injects them as session `# Context`.
-- Options: **mode default**, **named packs** (all requirements / blueprints / work orders / overview / …), or **one file**.
-- **Paste** (if non-empty) **replaces** the pack.
-- System prompt: edit on the start form; **Save prompt for project** / **Reset** on the same field (no second panel).
-- Long help lives behind **ⓘ** in the UI. Caps: ~40 files, ~12k chars. Code: `forge/coach/context.py`.
-
-Full table: [USAGE.md — Context pack](./USAGE.md#what-auto-context--context-pack-means).
+Alternative with standard `venv` and `pip`:
 
 ```bash
-forge coach modes
-forge coach review demo --mode requirements --skip-questions --fixture tests/fixtures/coach_draft.json
-forge coach review demo --mode feedback --fixture tests/fixtures/coach_feedback.json  # if present
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
 ```
 
-### Requirements coach helpers (still available)
+### Configuration
+
+Copy `.env.example` to `.env` if you need custom local settings.
+Forge works with zero infrastructure out of the box.
+
+- `FORGE_DATA_DIR`: Data root directory (default: `./data`).
+- `FORGE_DATABASE_URL`: SQLAlchemy async URL. When empty, Forge uses `sqlite+aiosqlite:///<FORGE_DATA_DIR>/forge.db` and creates tables automatically on first use.
+- `FORGE_API_KEYS`: Comma-separated keys for HTTP API (`X-API-Key` header) and UI login (default: `dev-admin-key`).
+- `FORGE_REDIS_URL`: Optional Redis URL for `/health` reporting (default: empty, disabled).
+- `FORGE_LLM_BASE_URL`, `FORGE_LLM_API_KEY`, `FORGE_LLM_MODEL`: Optional OpenAI-compatible LLM settings for `forge coach` and `forge agents run`. Leave empty for offline operation.
+
+For PostgreSQL instead of SQLite:
 
 ```bash
-# Offline (no LLM key)
-forge coach review demo --skip-questions --fixture tests/fixtures/coach_draft.json
-forge coach apply demo <session-id>
-forge coach generate-plan demo --apply --fixture tests/fixtures/coach_plan.json
-
-# Live xAI — set in .env:
-# FORGE_LLM_BASE_URL=https://api.x.ai/v1
-# FORGE_LLM_API_KEY=...
-# FORGE_LLM_MODEL=grok-4
+docker compose up -d
+export FORGE_DATABASE_URL=postgresql+asyncpg://forge:forge@localhost:5432/forge
+alembic upgrade head
 ```
 
-API: `/projects/{id}/coach/review`, `.../reply`, `.../apply`, `.../generate-plan`
+### Primary CLI Workflow
 
-### Milestone 4 usage
+Replace `<PROJECT_ID>` with a lowercase slug (letters, digits, hyphens) and `<SPEC_PATH>` with a local file or directory path.
 
 ```bash
-# Report feedback (from app or curl)
-curl -X POST http://localhost:8000/v1/reporting/projects/demo/feedback \
-  -H "X-API-Key: dev-admin-key" \
-  -H "Content-Type: application/json" \
-  -d '{"end_user_email":"user@acme.com","content":"Checkout is confusing on mobile"}'
-
-forge feedback list demo
-forge themes create demo --title "Mobile checkout UX"
-forge themes list demo
-
-# Promote reusable foundations across projects
-forge templates promote demo internal-default --foundations
-forge templates list
-forge init app-two --from-template internal-default
-forge org-search "ADR"
+forge init <PROJECT_ID> --name "My Project"
+forge ingest <PROJECT_ID> <SPEC_PATH>
+forge wo create <PROJECT_ID> --title "First slice" --status ready --phase 1 --trace ART-spec-README
+forge status <PROJECT_ID>
+forge lint <PROJECT_ID> --ci
+forge reindex <PROJECT_ID>
 ```
 
-UI: `/ui/projects/{id}/feedback` and `/ui/org`
+Side effects: writes Markdown files under `<FORGE_DATA_DIR>/projects/<PROJECT_ID>/` and updates tables in the configured database.
+Expected signal: exit code `0` and status lines reporting created files, entity counts, and `No lint issues` (or zero errors).
 
-### Milestone 3 usage
+Other common CLI commands:
+
+- `forge demo reset`: Reset and index the `demo` sample project.
+- `forge wo list <PROJECT_ID>` / `forge wo next <PROJECT_ID>` / `forge wo status <PROJECT_ID> <WO_ID> <STATUS>`: Manage work orders.
+- `forge repo add <PROJECT_ID> <LOCAL_PATH_OR_GIT_URL>` / `forge drift <PROJECT_ID> --ci`: Index code repos and scan drift.
+- `forge search <PROJECT_ID> <QUERY>`: Search vault entities, ingested specs, and indexed code symbols.
+- `forge agent-prompt <PROJECT_ID> --app-repo <APP_REPO_PATH>`: Print a filled autonomous-loop prompt with resolved local paths.
+
+### HTTP API and Lite Web UI
+
+Start the API and UI server from `<FORGE_ROOT>`:
 
 ```bash
 uvicorn forge.api.main:app --reload --host 0.0.0.0 --port 8000
-# open http://localhost:8000/ui/
-# login with API key: dev-admin-key
 ```
 
-UI pages:
+- Health check: `GET http://localhost:8000/health` (no auth). Returns `{"status":"ok","db":"ok","redis":"disabled"}` in default SQLite mode.
+- OpenAPI docs: `http://localhost:8000/docs`.
+- Web UI: `http://localhost:8000/ui/` (login with a key from `FORGE_API_KEYS`, default `dev-admin-key`).
 
-| Path | Purpose |
-|---|---|
-| `/ui/` | Project list + create |
-| `/ui/projects/{id}` | Overview cards, pending WOs, repos |
-| `/ui/projects/{id}/requirements` | REQ/FRD list |
-| `/ui/projects/{id}/blueprints` | Blueprint list |
-| `/ui/projects/{id}/work-orders` | WO table + status actions |
-| `/ui/projects/{id}/entities/{key}` | Markdown editor + graph neighbors |
-| `/ui/projects/{id}/alerts` | Alert inbox |
-| `/ui/projects/{id}/repos` | Add/index repos |
-| `/ui/projects/{id}/agents` | Run skills |
-| `/ui/projects/{id}/search` | Vault + code search |
+### MCP Stdio Server
 
-### Milestone 2 usage
+Forge ships a JSON-RPC 2.0 MCP stdio server (`forge/mcp/server.py`) that supports both newline-delimited JSON and `Content-Length` framing.
+
+Start the server globally (agent passes `project_id` on each call, including creating new projects):
 
 ```bash
-# Index a local application repo (or git URL)
-forge repo add demo /path/to/app --name app
-forge repo list demo
-forge search demo CheckoutPage
-
-# Drift scan (also writes alerts)
-forge drift demo
-forge drift demo --ci          # exit 1 on error-severity findings
-forge alerts list demo
-
-# CI snippet
-forge reindex "$PROJECT"
-forge lint "$PROJECT" --ci
-forge drift "$PROJECT" --ci
+forge mcp serve
 ```
 
-### Milestone 1 usage
+Or pin a default project:
 
 ```bash
-forge db init
-forge demo reset
-
-# Offline skill apply (no LLM key required)
-forge agents run demo extract_work_orders \
-  --fixture tests/fixtures/extract_wos.json --apply
-
-forge wo list demo
-forge wo status demo WO-0001 in_progress
-forge wo next demo
-
-# MCP tools (in-process test)
-forge mcp call demo forge_get_next_work_order
-forge mcp call demo forge_update_work_order_status \
-  --args '{"wo_id":"WO-0001","status":"in_review"}'
-
-# MCP stdio server for Cursor / Claude Code
-forge mcp serve --project demo
+forge mcp serve --project <PROJECT_ID>
 ```
 
-Cursor MCP config example:
+MCP client configuration example (Claude Code, Cursor, or any stdio MCP host):
 
 ```json
 {
   "mcpServers": {
     "forge": {
-      "command": "forge",
-      "args": ["mcp", "serve", "--project", "demo"],
+      "command": "/absolute/path/to/forge/.venv/bin/forge",
+      "args": ["mcp", "serve"],
       "env": {
         "FORGE_DATA_DIR": "/absolute/path/to/forge/data",
-        "FORGE_DATABASE_URL": "sqlite+aiosqlite:////absolute/path/to/forge/data/forge.db"
+        "FORGE_DATABASE_URL": ""
       }
     }
   }
 }
 ```
 
-## Development
+Available MCP tools (16):
+
+- Projects: `forge_list_projects`, `forge_create_project`, `forge_get_project_status`
+- Specs and vault docs: `forge_ingest_spec`, `forge_list_entities`, `forge_get_entity`, `forge_write_doc`
+- Work orders: `forge_create_work_order`, `forge_list_work_orders`, `forge_get_work_order`, `forge_get_next_work_order`, `forge_update_work_order_status`, `forge_append_execution_log`
+- Search, lint, and alerts: `forge_search_context`, `forge_lint_and_reindex`, `forge_report_assumption`
+
+Test one tool in-process from the CLI:
 
 ```bash
-make up          # postgres + redis
-make install
-make migrate
-make test
-make api
+forge mcp call <PROJECT_ID> forge_get_project_status
 ```
 
-## License
+### Verification
 
-Internal use.
+Run the full test suite from `<FORGE_ROOT>`:
+
+```bash
+.venv/bin/pytest -v
+```
+
+Run only the subprocess MCP stdio handshake and lifecycle test:
+
+```bash
+.venv/bin/pytest -v tests/test_mcp_stdio.py
+```
+
+Expected signal: all tests pass with exit code `0`. Tests isolate vaults and SQLite files in temporary directories and do not change `./data/`.
+
+## Caveats
+
+- **Local `.env` overrides omitted env vars**: Symptom: a subprocess started from `<FORGE_ROOT>` with `FORGE_DATA_DIR=/tmp/x` still writes to `./data/forge.db`. Cause: `pydantic-settings` reads `FORGE_DATABASE_URL` from `.env` in the working directory when that env var is unset. What to do: set `FORGE_DATABASE_URL=""` explicitly when you want SQLite derived from `FORGE_DATA_DIR`, or pass an explicit `sqlite+aiosqlite:///...` URL.
+- **Manual vault edits require reindex**: Symptom: newly edited Markdown files do not appear in search, API, UI, or MCP queries. Cause: the database holds a parsed projection of the vault. What to do: run `forge reindex <PROJECT_ID>` or call `forge_lint_and_reindex` (MCP `forge_write_doc`, `forge_create_work_order`, and `forge_ingest_spec` reindex automatically).
+- **Forge enforces work order status transitions**: Symptom: `forge wo status` or `forge_update_work_order_status` fails with `invalid_transition`. Cause: `WO_TRANSITIONS` in `forge/graph/schema.py` allows `backlog -> ready|blocked`, `ready -> in_progress|backlog|blocked`, `in_progress -> in_review|done|blocked|ready`, `in_review -> done|in_progress|blocked`, `blocked -> ready|backlog|in_progress`, and `done -> in_progress` (requires `reason`). What to do: follow the allowed transitions listed in the error message.
+- **MCP stdout must stay clean**: Symptom: an MCP client fails to parse JSON from `forge mcp serve`. Cause: writing non-JSON text to stdout breaks stdio JSON-RPC framing. What to do: send all diagnostic logging in MCP code paths to `sys.stderr`.
+- **SQLite auto-bootstrap vs PostgreSQL migrations**: Symptom: missing tables when switching to PostgreSQL. Cause: `ensure_db_ready()` auto-creates tables only for SQLite URLs. What to do: run `alembic upgrade head` (or `forge db init` for local dev) after configuring a PostgreSQL `FORGE_DATABASE_URL`.
+
+## Maintenance
+
+Read this README once at task start, then use the Task Map to inspect only the files relevant to your change.
+Update this README in the same unit of work whenever a command, environment variable, MCP tool, architecture boundary, or recurring caveat changes.
+Record consumer-visible changes under `[Unreleased]` in `CHANGELOG.md`.
+Use `USAGE.md` for human tutorials and `IMPROVEMENTS.md` for detailed change notes.
+
+Git workflow conventions:
+
+- `main` is the approved baseline integration branch. Do not merge to `main` (or `master`) without explicit user approval.
+- Perform all implementation work on a task branch in this checkout.
+- Make small, focused commits, check with `.venv/bin/pytest -v`, and stop at **awaiting review**.
