@@ -120,6 +120,71 @@ def load_project_config(root: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
+def create_frd(
+    project_id: str,
+    *,
+    title: str,
+    slug: str | None = None,
+    prefix: str | None = None,
+    settings: Settings | None = None,
+) -> Path:
+    """Create a new Feature Requirements Document (FRD) markdown file in the vault.
+
+    After creation, run reindex so FRD / REQ / AC entities appear in the graph.
+    REQs and ACs are not separate files — they are headings/bullets inside this FRD.
+    """
+    import re
+
+    settings = settings or get_settings()
+    project_id = validate_project_id(project_id)
+    root = project_path(project_id, settings)
+    if not root.exists():
+        raise FileNotFoundError(f"Project not found: {project_id}")
+
+    title = (title or "").strip() or "New feature"
+    raw_slug = (slug or title).strip().lower()
+    raw_slug = re.sub(r"[^a-z0-9]+", "-", raw_slug).strip("-") or "feature"
+    pref = (prefix or raw_slug[:4] or "FEAT").upper()
+    pref = re.sub(r"[^A-Z0-9]", "", pref)[:8] or "FEAT"
+    frd_id = f"FRD-{raw_slug}"
+
+    rel_dir = root / "requirements" / raw_slug
+    rel_dir.mkdir(parents=True, exist_ok=True)
+    path = rel_dir / "FRD.md"
+    if path.exists():
+        raise FileExistsError(f"FRD already exists: requirements/{raw_slug}/FRD.md")
+
+    body = f"""---
+id: {frd_id}
+title: {title}
+prefix: {pref}
+---
+
+# {title}
+
+## Overview
+
+_Describe what this feature does and why users need it (1–2 paragraphs)._
+
+## Terminology
+
+- **Term**: Definition specific to this feature.
+
+## Requirements
+
+### REQ-{pref}-001: First capability
+
+**User Story:** As a [role], I want to [action], so that I can [outcome].
+
+**Acceptance Criteria:**
+
+- AC-{pref}-001.1: When [condition], the system shall [behavior].
+- AC-{pref}-001.2: When [condition], the system shall [behavior].
+"""
+    _write(path, body)
+    return path
+
+
 FORGE_YAML = """\
 project:
   id: ${project_id}

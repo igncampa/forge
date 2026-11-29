@@ -7,7 +7,7 @@ from fastapi.exceptions import HTTPException
 from fastapi.responses import RedirectResponse
 
 from forge import __version__
-from forge.api.routes import agents, feedback, health, org, projects, repos, work_orders
+from forge.api.routes import agents, coach, feedback, health, org, projects, repos, work_orders
 from forge.config import get_settings
 from forge.db.session import dispose_engine
 from forge.ui.routes import mount_ui
@@ -36,6 +36,7 @@ def create_app() -> FastAPI:
     app.include_router(feedback.router)
     app.include_router(feedback.themes_router)
     app.include_router(org.router)
+    app.include_router(coach.router)
     mount_ui(app)
 
     @app.exception_handler(HTTPException)

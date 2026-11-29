@@ -1,0 +1,12 @@
+{
+  "blueprints": [
+    {
+      "path": "blueprints/foundation/foundation.md",
+      "content": "---\nid: BP-G-foundation\ntitle: Foundation\ntype: foundation_blueprint\n---\n\n# Foundation Blueprint\n\n## Foundation Summary\n\nWeb app + API server for the product.\n\n## Infrastructure\n\n- Web App\n- API Server\n- Database\n"
+    },
+    {
+      "path": "blueprints/features/inventory.md",
+      "content": "---\nid: BP-F-inventory\ntitle: Inventory Feature Blueprint\ntype: feature_blueprint\ntraces_to:\n  - FRD-core\n---\n\n# Inventory Feature Blueprint\n\n## Feature Summary\n\nImplements stock count recording.\n\n## Feature-Specific Components\n\n```component\nname: StockCountService\ncontainer: API Server\nresponsibilities:\n  - Validate SKU\n  - Persist counts\n```\n"
+    }
+  ]
+}

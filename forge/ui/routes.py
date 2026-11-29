@@ -265,8 +265,358 @@ async def requirements_page(
         project_id,
         types=["overview_doc", "feature_requirement", "requirement", "acceptance_criterion"],
         title="Requirements",
-        subtitle="Product overview, FRDs, REQ/AC",
+        subtitle="Overview stubs + FRDs. REQ/AC rows are parsed from FRD markdown on reindex.",
         nav="requirements",
+    )
+
+
+@router.post("/projects/{project_id}/requirements/frd")
+async def create_frd_ui(
+    project_id: str,
+    session: AsyncSession = Depends(get_db),
+    _key: str = Depends(require_ui_auth),
+    title: str = Form(...),
+    slug: str = Form(""),
+    prefix: str = Form(""),
+) -> RedirectResponse:
+    from forge.vault.templates import create_frd
+
+    try:
+        path = create_frd(
+            project_id,
+            title=title,
+            slug=slug or None,
+            prefix=prefix or None,
+        )
+        await reindex_project(session, project_id)
+    except FileExistsError as e:
+        return _flash_redirect(
+            f"/ui/projects/{project_id}/requirements",
+            str(e),
+            "err",
+        )
+    except Exception as e:
+        return _flash_redirect(
+            f"/ui/projects/{project_id}/requirements",
+            f"Could not create FRD: {e}",
+            "err",
+        )
+    rel = str(path.relative_to(project_path(project_id)))
+    # Open entity by FRD id if possible
+    return _flash_redirect(
+        f"/ui/projects/{project_id}/requirements",
+        f"Created {rel} — edit the FRD (or open feature_requirement in the list). "
+        "Add ### REQ- and AC- lines, then Save & reindex on the entity page.",
+    )
+
+
+def _list_req_files(project_id: str) -> list[str]:
+    root = project_path(project_id)
+    files: list[str] = []
+    if not root.exists():
+        return files
+    for sub in ("requirements", "overview"):
+        d = root / sub
+        if d.is_dir():
+            for p in sorted(d.rglob("*.md")):
+                if p.name == ".gitkeep":
+                    continue
+                files.append(str(p.relative_to(root)))
+    return files
+
+
+def _llm_configured() -> bool:
+    s = get_settings()
+    return bool(s.llm_api_key and s.llm_base_url)
+
+
+
+def _list_coach_source_files(project_id: str) -> list[str]:
+    root = project_path(project_id)
+    files: list[str] = []
+    if not root.exists():
+        return files
+    for sub in ("requirements", "overview", "blueprints", "work-orders"):
+        d = root / sub
+        if d.is_dir():
+            for p in sorted(d.rglob("*.md")):
+                if p.name == ".gitkeep":
+                    continue
+                files.append(str(p.relative_to(root)))
+    return files
+
+
+def _coach_page(
+    request: Request,
+    project_id: str,
+    *,
+    mode: str = "requirements",
+    session_view=None,
+    pasted_notes: str = "",
+    flash=None,
+) -> HTMLResponse:
+    import json
+
+    from forge.coach.context import list_context_packs
+    from forge.coach.modes import list_modes
+    from forge.coach.prompts import load_system_prompt
+    from forge.coach.session import list_sessions
+
+    try:
+        system_prompt, prompt_source = load_system_prompt(project_id, mode)
+    except Exception:
+        system_prompt, prompt_source = "", "default"
+
+    draft_pretty = ""
+    if session_view and session_view.get("draft"):
+        draft_pretty = json.dumps(session_view["draft"], indent=2)
+
+    modes = [
+        {
+            "id": m.id,
+            "label": m.label,
+            "description": m.description,
+            "context_hint": m.context_hint,
+        }
+        for m in list_modes()
+    ]
+    return _html(
+        request,
+        "coach.html",
+        nav="coach",
+        project_id=project_id,
+        modes=modes,
+        selected_mode=mode,
+        system_prompt=system_prompt,
+        prompt_source=prompt_source,
+        context_packs=list_context_packs(),
+        source_files=_list_coach_source_files(project_id),
+        session=session_view,
+        pasted_notes=pasted_notes,
+        draft_pretty=draft_pretty,
+        recent_sessions=list_sessions(project_id)[:12],
+        llm_configured=_llm_configured(),
+        flash=flash,
+    )
+
+
+@router.get("/projects/{project_id}/coach", response_class=HTMLResponse)
+async def coach_hub(
+    project_id: str,
+    request: Request,
+    _key: str = Depends(require_ui_auth),
+    mode: str = Query("requirements"),
+    session_id: str | None = Query(default=None),
+) -> HTMLResponse:
+    from forge.coach.runtime import public_view
+    from forge.coach.session import load_session
+
+    session_view = None
+    if session_id:
+        try:
+            session_view = public_view(load_session(project_id, session_id))
+            mode = session_view.get("mode_id") or mode
+        except Exception:
+            session_view = None
+    return _coach_page(request, project_id, mode=mode, session_view=session_view)
+
+
+@router.get("/projects/{project_id}/requirements/coach", response_class=HTMLResponse)
+async def requirements_coach_redirect(
+    project_id: str,
+    session_id: str | None = Query(default=None),
+    _key: str = Depends(require_ui_auth),
+) -> RedirectResponse:
+    q = f"?mode=requirements"
+    if session_id:
+        q += f"&session_id={session_id}"
+    return RedirectResponse(f"/ui/projects/{project_id}/coach{q}", status_code=303)
+
+
+@router.post("/projects/{project_id}/coach/start", response_class=HTMLResponse)
+async def coach_start_ui(
+    project_id: str,
+    request: Request,
+    _key: str = Depends(require_ui_auth),
+    mode_id: str = Form("requirements"),
+    source_path: str = Form(""),
+    source_text: str = Form(""),
+    system_prompt: str = Form(""),
+    skip_questions: str | None = Form(None),
+) -> HTMLResponse:
+    from forge.coach.runtime import CoachError, public_view, start_session
+
+    try:
+        s = await start_session(
+            project_id,
+            mode_id,
+            source_path=source_path or None,
+            source_text=source_text or None,
+            system_prompt_override=system_prompt or None,
+            skip_questions=bool(skip_questions),
+        )
+        view = public_view(s)
+        return _coach_page(
+            request,
+            project_id,
+            mode=mode_id,
+            session_view=view,
+            pasted_notes=source_text,
+            flash={"kind": "ok", "message": f"Session started ({s.phase})"},
+        )
+    except CoachError as e:
+        return _coach_page(
+            request,
+            project_id,
+            mode=mode_id,
+            pasted_notes=source_text,
+            flash={"kind": "err", "message": f"{e.code}: {e.message}"},
+        )
+
+
+@router.post("/projects/{project_id}/coach/prompts/save")
+async def coach_prompt_save_ui(
+    project_id: str,
+    mode_id: str = Form(...),
+    text: str = Form(...),
+    _key: str = Depends(require_ui_auth),
+) -> RedirectResponse:
+    from forge.coach.prompts import PromptError, save_system_prompt
+
+    try:
+        save_system_prompt(project_id, mode_id, text)
+    except (PromptError, KeyError) as e:
+        msg = getattr(e, "message", str(e))
+        return _flash_redirect(f"/ui/projects/{project_id}/coach?mode={mode_id}", msg, "err")
+    return _flash_redirect(
+        f"/ui/projects/{project_id}/coach?mode={mode_id}",
+        f"Saved project prompt for {mode_id}",
+    )
+
+
+@router.post("/projects/{project_id}/coach/prompts/save-from-start")
+async def coach_prompt_save_from_start_ui(
+    project_id: str,
+    mode_id: str = Form("requirements"),
+    system_prompt: str = Form(""),
+    _key: str = Depends(require_ui_auth),
+) -> RedirectResponse:
+    """Save using the start-form field name `system_prompt` (same textarea as Start)."""
+    from forge.coach.prompts import PromptError, save_system_prompt
+
+    try:
+        save_system_prompt(project_id, mode_id, system_prompt)
+    except (PromptError, KeyError) as e:
+        msg = getattr(e, "message", str(e))
+        return _flash_redirect(f"/ui/projects/{project_id}/coach?mode={mode_id}", msg, "err")
+    return _flash_redirect(
+        f"/ui/projects/{project_id}/coach?mode={mode_id}",
+        f"Saved project prompt for {mode_id}",
+    )
+
+
+@router.post("/projects/{project_id}/coach/prompts/reset")
+async def coach_prompt_reset_ui(
+    project_id: str,
+    mode_id: str = Form(...),
+    _key: str = Depends(require_ui_auth),
+) -> RedirectResponse:
+    from forge.coach.prompts import reset_system_prompt
+
+    try:
+        reset_system_prompt(project_id, mode_id)
+    except KeyError as e:
+        return _flash_redirect(f"/ui/projects/{project_id}/coach?mode={mode_id}", str(e), "err")
+    return _flash_redirect(
+        f"/ui/projects/{project_id}/coach?mode={mode_id}",
+        f"Reset {mode_id} prompt to default",
+    )
+
+
+@router.post("/projects/{project_id}/coach/{session_id}/reply", response_class=HTMLResponse)
+async def coach_reply_ui(
+    project_id: str,
+    session_id: str,
+    request: Request,
+    _key: str = Depends(require_ui_auth),
+    message: str = Form(...),
+) -> HTMLResponse:
+    from forge.coach.runtime import CoachError, public_view, reply_session
+    from forge.coach.session import load_session
+
+    try:
+        s = await reply_session(project_id, session_id, message)
+        view = public_view(s)
+        flash = {"kind": "ok", "message": f"Updated ({s.phase})"}
+        mode = s.mode_id
+    except CoachError as e:
+        try:
+            view = public_view(load_session(project_id, session_id))
+            mode = view.get("mode_id") or "requirements"
+        except Exception:
+            view = None
+            mode = "requirements"
+        flash = {"kind": "err", "message": f"{e.code}: {e.message}"}
+    return _coach_page(request, project_id, mode=mode, session_view=view, flash=flash)
+
+
+@router.post("/projects/{project_id}/coach/{session_id}/apply")
+async def coach_apply_ui(
+    project_id: str,
+    session_id: str,
+    session: AsyncSession = Depends(get_db),
+    _key: str = Depends(require_ui_auth),
+    path: str = Form(""),
+    markdown: str = Form(""),
+    draft_json: str = Form(""),
+) -> RedirectResponse:
+    import json
+
+    from forge.coach.runtime import CoachError, apply_session
+    from forge.coach.session import load_session
+
+    overrides = {}
+    mode = "requirements"
+    try:
+        cur = load_session(project_id, session_id)
+        mode = cur.mode_id
+        if draft_json.strip():
+            overrides = json.loads(draft_json)
+        if path:
+            overrides["suggested_path"] = path
+            overrides["path"] = path
+        if markdown:
+            overrides["frd_markdown"] = markdown
+        result = await apply_session(
+            session, project_id, session_id, overrides=overrides or None, actor="ui"
+        )
+    except CoachError as e:
+        return _flash_redirect(
+            f"/ui/projects/{project_id}/coach?session_id={session_id}&mode={mode}",
+            f"{e.code}: {e.message}",
+            "err",
+        )
+    except json.JSONDecodeError as e:
+        return _flash_redirect(
+            f"/ui/projects/{project_id}/coach?session_id={session_id}&mode={mode}",
+            f"Invalid draft JSON: {e}",
+            "err",
+        )
+    except FileNotFoundError:
+        return _flash_redirect(f"/ui/projects/{project_id}/coach", "Session not found", "err")
+
+    msg = f"Applied ({result.get('kind') or 'draft'})"
+    if result.get("path"):
+        msg += f" → {result['path']}"
+    if result.get("paths"):
+        msg += f" → {len(result['paths'])} files"
+    if result.get("work_orders_written"):
+        msg += f" → {len(result['work_orders_written'])} WOs"
+    if result.get("feedback_number"):
+        msg += f" → FB-{result['feedback_number']}"
+    return _flash_redirect(
+        f"/ui/projects/{project_id}/coach?session_id={session_id}&mode={mode}",
+        msg,
     )
 
 

@@ -1,0 +1,172 @@
+{% extends "layout.html" %}
+{% block title %}Requirements coach · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Requirements coach</h1>
+    <p class="subtitle">Write rough notes → clarify with Grok → apply FRD → generate work orders</p>
+  </div>
+  <a class="btn secondary" href="/ui/projects/{{ project_id }}/requirements">Back to list</a>
+</div>
+
+{% if not llm_configured %}
+<div class="flash err">
+  LLM is not configured. Set <code>FORGE_LLM_BASE_URL</code> and <code>FORGE_LLM_API_KEY</code> in
+  <code>.env</code> (xAI example: <code>https://api.x.ai/v1</code>).
+  You can still run tests with fixtures via API/CLI.
+</div>
+{% endif %}
+
+<div class="grid-2">
+  <!-- LEFT: Review with Grok -->
+  <div class="panel">
+    <h2>1. Review with Grok</h2>
+    <p class="muted">Clarifying questions (if needed), then a full clearer FRD draft.</p>
+
+    <form method="post" action="/ui/projects/{{ project_id }}/coach/review">
+      <div class="field">
+        <label>Source file (optional)</label>
+        <select name="source_path">
+          <option value="">All requirements + key overview docs</option>
+          {% for p in source_files %}
+          <option value="{{ p }}" {% if session and session.source_path == p %}selected{% endif %}>{{ p }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>Or paste rough notes (overrides file if filled)</label>
+        <textarea name="source_text" style="min-height:140px" placeholder="I need an app that...">{{ pasted_notes }}</textarea>
+      </div>
+      <label class="muted">
+        <input type="checkbox" name="skip_questions" value="1" /> Skip questions — draft immediately
+      </label>
+      <div class="actions" style="margin-top:0.8rem">
+        <button type="submit">Review with Grok</button>
+      </div>
+    </form>
+
+    {% if session %}
+    <hr style="border:none;border-top:1px solid var(--border);margin:1.2rem 0" />
+    <p class="muted mono">Session {{ session.id[:8] }}… · phase: <span class="badge {{ session.phase }}">{{ session.phase }}</span></p>
+
+    <div class="pre" style="max-height:280px;margin-bottom:0.8rem">
+{% for m in session.messages %}
+<strong>{{ m.role }}</strong>
+{{ m.content }}
+
+{% endfor %}
+    </div>
+
+    {% if session.phase == 'collecting' %}
+    <form method="post" action="/ui/projects/{{ project_id }}/coach/{{ session.id }}/reply">
+      <div class="field">
+        <label>Your answers</label>
+        <textarea name="message" style="min-height:100px" placeholder="1. ...&#10;2. ...&#10;or: skip" required></textarea>
+      </div>
+      <div class="actions">
+        <button type="submit">Send answers</button>
+      </div>
+    </form>
+    {% endif %}
+
+    {% if session.draft_markdown %}
+    <form method="post" action="/ui/projects/{{ project_id }}/coach/{{ session.id }}/apply">
+      <div class="field">
+        <label>Draft path</label>
+        <input type="text" name="path" value="{{ session.draft_path or 'requirements/core/FRD.md' }}" />
+      </div>
+      <div class="field">
+        <label>FRD draft (edit before apply)</label>
+        <textarea name="markdown" style="min-height:320px">{{ session.draft_markdown }}</textarea>
+      </div>
+      <div class="actions">
+        <button type="submit">Apply to vault</button>
+      </div>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  <!-- RIGHT: Generate plan + blueprints -->
+  <div class="panel">
+    <h2>2. Generate work orders</h2>
+    <p class="muted">From finalized requirements: create implementable tickets for your coding agent.</p>
+
+    <form method="post" action="/ui/projects/{{ project_id }}/coach/generate-plan">
+      <div class="field">
+        <label>Source file (optional)</label>
+        <select name="source_path">
+          <option value="">All requirements + overview</option>
+          {% for p in source_files %}
+          <option value="{{ p }}">{{ p }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <label class="muted">
+        <input type="checkbox" name="include_blueprints" value="1" /> Also draft light blueprints in the same pass
+      </label>
+      <br />
+      <label class="muted">
+        <input type="checkbox" name="apply" value="1" checked /> Write files to vault
+      </label>
+      <div class="actions" style="margin-top:0.8rem">
+        <button type="submit">Generate work orders</button>
+      </div>
+    </form>
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:1.2rem 0" />
+
+    <h2>3. Generate blueprints only</h2>
+    <p class="muted">
+      Draft foundation + feature blueprints from requirements (how to build), without creating work orders.
+      Use after REQs are clear; optional if you go straight REQ → WO.
+    </p>
+    <form method="post" action="/ui/projects/{{ project_id }}/coach/generate-blueprints">
+      <div class="field">
+        <label>Source file (optional)</label>
+        <select name="source_path">
+          <option value="">All requirements + overview</option>
+          {% for p in source_files %}
+          <option value="{{ p }}">{{ p }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <label class="muted">
+        <input type="checkbox" name="apply" value="1" checked /> Write files to vault
+      </label>
+      <div class="actions" style="margin-top:0.8rem">
+        <button type="submit">Generate blueprints</button>
+      </div>
+    </form>
+
+    {% if plan %}
+    <hr style="border:none;border-top:1px solid var(--border);margin:1.2rem 0" />
+    <h2>Result</h2>
+    {% if plan.applied %}
+    <div class="flash ok">
+      {% if plan.applied.work_orders_written is defined %}
+      Wrote {{ plan.applied.work_orders_written | length }} work order(s)
+      {% if plan.applied.blueprints_written %}, {{ plan.applied.blueprints_written | length }} blueprint(s){% endif %}.
+      <a href="/ui/projects/{{ project_id }}/work-orders">Work orders</a>
+      ·
+      <a href="/ui/projects/{{ project_id }}/blueprints">Blueprints</a>
+      {% elif plan.applied.blueprints_written is defined %}
+      Wrote {{ plan.applied.blueprints_written | length }} blueprint(s).
+      <a href="/ui/projects/{{ project_id }}/blueprints">Open blueprints</a>
+      {% endif %}
+    </div>
+    {% endif %}
+    <div class="pre" style="max-height:420px">{{ plan_pretty }}</div>
+    {% endif %}
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:1.2rem 0" />
+    <h2>How this fits</h2>
+    <ol class="muted" style="padding-left:1.2rem;line-height:1.5">
+      <li>Dump rough notes or pick an FRD file.</li>
+      <li><strong>Review with Grok</strong> → answer questions → apply clear FRD.</li>
+      <li>Optional: <strong>Generate blueprints</strong> (shared how-to-build).</li>
+      <li><strong>Generate work orders</strong> → agent implements via CLI/MCP loop.</li>
+    </ol>
+  </div>
+</div>
+{% endblock %}

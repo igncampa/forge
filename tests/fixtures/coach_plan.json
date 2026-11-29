@@ -1,0 +1,42 @@
+{
+  "work_orders": [
+    {
+      "id": "WO-0100",
+      "title": "Stock count API",
+      "status": "backlog",
+      "phase": 1,
+      "order": 1,
+      "traces_to": ["REQ-CORE-001"],
+      "summary": "Add API endpoint to record stock counts.",
+      "in_scope": ["POST /counts endpoint", "Validate SKU exists"],
+      "out_of_scope": ["UI", "Barcode scanning"],
+      "implementation_plan": [
+        "Add route and handler",
+        "Persist count",
+        "Return 400 for unknown SKU"
+      ],
+      "blueprints": ["Core feature blueprint"],
+      "requirements_md": "### REQ-CORE-001: Record stock count"
+    },
+    {
+      "id": "WO-0101",
+      "title": "Stock count form UI",
+      "status": "backlog",
+      "phase": 1,
+      "order": 2,
+      "traces_to": ["REQ-CORE-001"],
+      "summary": "Simple form to submit a count.",
+      "in_scope": ["Form page", "Call API"],
+      "out_of_scope": ["Offline mode"],
+      "implementation_plan": ["Add page", "Wire submit"],
+      "blueprints": [],
+      "requirements_md": ""
+    }
+  ],
+  "blueprints": [
+    {
+      "path": "blueprints/features/core.md",
+      "content": "---\nid: BP-F-core\ntitle: Core Feature Blueprint\ntype: feature_blueprint\ntraces_to:\n  - FRD-core\n---\n\n# Core Feature Blueprint\n\n## Feature Summary\n\nImplements stock count recording for internal operators.\n\n## System Contracts\n\n### Key Contracts\n\n- Unknown SKUs are rejected at the API boundary.\n"
+    }
+  ]
+}

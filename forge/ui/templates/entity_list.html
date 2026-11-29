@@ -6,7 +6,40 @@
     <h1>{{ title }}</h1>
     <p class="subtitle">{{ subtitle }}</p>
   </div>
+  {% if nav == 'requirements' and project_id %}
+  <div class="actions">
+    <a class="btn" href="/ui/projects/{{ project_id }}/coach?mode=requirements">Open Coach (requirements)</a>
+  </div>
+  {% endif %}
 </div>
+
+{% if nav == 'requirements' and project_id %}
+<div class="panel">
+  <h2>How requirements work</h2>
+  <p class="muted" style="margin:0 0 0.75rem;line-height:1.45">
+    You do <strong>not</strong> create <code>acceptance_criterion</code> or <code>requirement</code> as separate UI items.
+    You create/edit a <strong>Feature Requirements Document (FRD)</strong> markdown file.
+    On <strong>reindex</strong>, Forge parses headings into graph rows:
+  </p>
+  <ul class="muted" style="margin:0 0 0.75rem;line-height:1.45">
+    <li><code>overview_doc</code> — fixed product-level stubs in <code>overview/</code> (always created with a project)</li>
+    <li><code>feature_requirement</code> — one FRD file (e.g. <code>requirements/checkout/FRD.md</code>)</li>
+    <li><code>requirement</code> — each <code>### REQ-…</code> heading inside that FRD</li>
+    <li><code>acceptance_criterion</code> — each <code>AC-…</code> bullet under a REQ</li>
+  </ul>
+  <p class="muted" style="margin:0 0 1rem;line-height:1.45">
+    The demo looks “full” because sample <code>FRD.md</code> was generated with <code>--with-sample</code> / demo reset.
+    A blank project only has overview stubs until you add an FRD (below) or use the coach.
+  </p>
+  <form method="post" action="/ui/projects/{{ project_id }}/requirements/frd" class="actions" style="flex-wrap:wrap">
+    <input type="text" name="title" placeholder="Feature title e.g. Daily site log" style="width:220px" required />
+    <input type="text" name="slug" placeholder="slug (optional)" style="width:140px" />
+    <input type="text" name="prefix" placeholder="PREFIX e.g. LOG" style="width:100px" />
+    <button type="submit">Create FRD</button>
+  </form>
+</div>
+{% endif %}
+
 <div class="panel">
   {% if entities %}
   <table>
@@ -23,7 +56,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">No entities in this view.</p>
+  <p class="muted">No entities in this view yet. Create an FRD above or run the requirements coach.</p>
   {% endif %}
 </div>
 {% endblock %}

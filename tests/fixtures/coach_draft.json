@@ -1,0 +1,5 @@
+{
+  "action": "draft",
+  "suggested_path": "requirements/core/FRD.md",
+  "frd_markdown": "---\nid: FRD-core\ntitle: Core\nprefix: CORE\n---\n\n# Core\n\n## Overview\n\nA small internal tool for tracking inventory counts.\n\n## Terminology\n\n- **SKU**: Stock keeping unit identifier.\n\n## Requirements\n\n### REQ-CORE-001: Record stock count\n\n**User Story:** As a warehouse operator, I want to record a stock count for a SKU, so that inventory stays accurate.\n\n**Acceptance Criteria:**\n\n- AC-CORE-001.1: When I submit a count for a known SKU, the system shall store the new quantity and timestamp.\n- AC-CORE-001.2: When I submit a count for an unknown SKU, the system shall reject the submission with an error.\n"
+}

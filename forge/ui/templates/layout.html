@@ -8,6 +8,7 @@
       {% if project_id %}
       <div class="section">{{ project_id }}</div>
       <a href="/ui/projects/{{ project_id }}" class="{% if nav == 'overview' %}active{% endif %}">Overview</a>
+      <a href="/ui/projects/{{ project_id }}/coach" class="{% if nav == 'coach' %}active{% endif %}">Coach</a>
       <a href="/ui/projects/{{ project_id }}/requirements" class="{% if nav == 'requirements' %}active{% endif %}">Requirements</a>
       <a href="/ui/projects/{{ project_id }}/blueprints" class="{% if nav == 'blueprints' %}active{% endif %}">Blueprints</a>
       <a href="/ui/projects/{{ project_id }}/work-orders" class="{% if nav == 'work_orders' %}active{% endif %}">Work Orders</a>

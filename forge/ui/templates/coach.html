@@ -1,0 +1,206 @@
+{% extends "layout.html" %}
+{% block title %}Coach · {{ project_id }}{% endblock %}
+{% block content %}
+<div class="topbar">
+  <div>
+    <h1>Coach</h1>
+    <p class="subtitle">Mode-based Grok coach — context pack, prompt, chat, apply</p>
+  </div>
+  <a class="btn secondary" href="/ui/projects/{{ project_id }}">Overview</a>
+</div>
+
+{% if not llm_configured %}
+<div class="flash err">
+  LLM not configured. Set <code>FORGE_LLM_BASE_URL</code> + <code>FORGE_LLM_API_KEY</code>
+  (xAI: <code>https://api.x.ai/v1</code>). Offline fixtures still work via CLI/API.
+</div>
+{% endif %}
+
+<div class="panel">
+  <h2>Mode</h2>
+  <div class="actions" style="flex-wrap:wrap;gap:0.4rem">
+    {% for m in modes %}
+    <a class="btn {% if m.id != selected_mode %}secondary{% endif %}"
+       href="/ui/projects/{{ project_id }}/coach?mode={{ m.id }}{% if session %}&session_id={{ session.id }}{% endif %}">
+      {{ m.label }}
+    </a>
+    {% endfor %}
+  </div>
+  {% for m in modes %}
+    {% if m.id == selected_mode %}
+    <p class="muted" style="margin-top:0.75rem">{{ m.description }} · {{ m.context_hint }}</p>
+    {% endif %}
+  {% endfor %}
+</div>
+
+<div class="panel">
+  <h2>Start session</h2>
+  <form id="coach-start" method="post" action="/ui/projects/{{ project_id }}/coach/start">
+    <input type="hidden" name="mode_id" value="{{ selected_mode }}" />
+
+    <div class="field">
+      <div class="label-row">
+        <label for="context_source">Context pack (what Grok sees)</label>
+        <details class="info-tip">
+          <summary title="About context packs">i</summary>
+          <div class="info-body">
+            Forge loads vault markdown and sends it as <code># Context</code>.
+            This is not chat history.
+            <ul style="margin:0.4rem 0 0;padding-left:1.1rem">
+              <li><strong>Mode default</strong> — fixed mix for the selected mode (see USAGE.md).</li>
+              <li><strong>All requirements / blueprints / work orders / …</strong> — only that vault group.</li>
+              <li><strong>Single file</strong> — only the path you pick.</li>
+              <li><strong>Paste below</strong> (if non-empty) replaces the pack entirely.</li>
+            </ul>
+          </div>
+        </details>
+      </div>
+      <select id="context_source" name="source_path">
+        <optgroup label="Vault packs">
+          {% for p in context_packs %}
+          <option value="pack:{{ p.id }}">{{ p.label }}</option>
+          {% endfor %}
+        </optgroup>
+        {% if source_files %}
+        <optgroup label="Single file">
+          {% for p in source_files %}
+          <option value="{{ p }}">{{ p }}</option>
+          {% endfor %}
+        </optgroup>
+        {% endif %}
+      </select>
+    </div>
+
+    <div class="field">
+      <div class="label-row">
+        <label for="source_text">Paste notes (optional)</label>
+        <details class="info-tip">
+          <summary title="About paste override">i</summary>
+          <div class="info-body">
+            If this box has text, vault packs and single-file choices are skipped.
+            Use for rough ideas, raw user feedback, or a one-off brief not in the vault yet.
+          </div>
+        </details>
+      </div>
+      <textarea id="source_text" name="source_text" style="min-height:100px"
+        placeholder="Optional. Non-empty paste overrides the context pack above.">{{ pasted_notes }}</textarea>
+    </div>
+
+    <label class="muted"><input type="checkbox" name="skip_questions" value="1" /> Skip questions — draft immediately</label>
+
+    <div class="field" style="margin-top:0.9rem">
+      <div class="label-row">
+        <label for="coach-system-prompt">System prompt</label>
+        <span class="badge">{{ prompt_source }}</span>
+        <details class="info-tip">
+          <summary title="About system prompts">i</summary>
+          <div class="info-body">
+            Instructions for how Grok behaves in this mode (output shape, tone, rules).
+            Rarely changed. Edits apply to the next session only until you
+            <strong>Save as project default</strong>. Reset restores the built-in template.
+          </div>
+        </details>
+      </div>
+      <textarea id="coach-system-prompt" name="system_prompt" style="min-height:180px;font-size:0.8rem">{{ system_prompt }}</textarea>
+      <div class="prompt-toolbar">
+        <button type="submit">Start session</button>
+        <button type="submit" class="secondary"
+                formaction="/ui/projects/{{ project_id }}/coach/prompts/save-from-start"
+                formmethod="post"
+                title="Save the prompt above as this project’s default for {{ selected_mode }}">
+          Save prompt for project
+        </button>
+        <button type="submit" class="secondary"
+                formaction="/ui/projects/{{ project_id }}/coach/prompts/reset"
+                formmethod="post"
+                title="Restore built-in default for {{ selected_mode }}">
+          Reset to default
+        </button>
+      </div>
+    </div>
+  </form>
+</div>
+
+{% if session %}
+<div class="panel">
+  <h2>
+    Session <span class="mono">{{ session.id[:8] }}…</span>
+    <span class="badge">{{ session.mode_label or session.mode_id }}</span>
+    <span class="badge {{ session.phase }}">{{ session.phase }}</span>
+  </h2>
+
+  <div class="pre" style="max-height:280px;margin-bottom:0.8rem">
+{% for m in session.messages %}
+<strong>{{ m.role }}</strong>
+{{ m.content }}
+
+{% endfor %}
+  </div>
+
+  {% if session.phase == 'collecting' %}
+  <form method="post" action="/ui/projects/{{ project_id }}/coach/{{ session.id }}/reply">
+    <div class="field">
+      <label>Your reply</label>
+      <textarea name="message" style="min-height:90px" required placeholder="Answers, or: skip"></textarea>
+    </div>
+    <button type="submit">Send</button>
+  </form>
+  {% endif %}
+
+  {% if session.draft %}
+  <hr style="border:none;border-top:1px solid var(--border);margin:1rem 0" />
+  <h2>Draft — apply to vault</h2>
+  <form method="post" action="/ui/projects/{{ project_id }}/coach/{{ session.id }}/apply">
+    {% if session.mode_id == 'requirements' %}
+    <div class="field">
+      <label>Path</label>
+      <input type="text" name="path" value="{{ session.draft.suggested_path or 'requirements/core/FRD.md' }}" />
+    </div>
+    <div class="field">
+      <label>FRD markdown</label>
+      <textarea name="markdown" style="min-height:300px">{{ session.draft.frd_markdown or '' }}</textarea>
+    </div>
+    {% else %}
+    <div class="field">
+      <label>Draft JSON</label>
+      <textarea name="draft_json" style="min-height:280px;font-size:0.8rem">{{ draft_pretty }}</textarea>
+    </div>
+    {% endif %}
+    <div class="actions">
+      <button type="submit">Apply to vault</button>
+      {% if session.mode_id == 'work_orders' %}
+      <a class="btn secondary" href="/ui/projects/{{ project_id }}/work-orders">Work orders</a>
+      {% elif session.mode_id == 'blueprints' %}
+      <a class="btn secondary" href="/ui/projects/{{ project_id }}/blueprints">Blueprints</a>
+      {% elif session.mode_id == 'feedback' %}
+      <a class="btn secondary" href="/ui/projects/{{ project_id }}/feedback">Feedback</a>
+      {% elif session.mode_id == 'requirements' %}
+      <a class="btn secondary" href="/ui/projects/{{ project_id }}/requirements">Requirements</a>
+      {% elif session.mode_id == 'agent' %}
+      <a class="btn secondary" href="/ui/projects/{{ project_id }}">Overview</a>
+      {% endif %}
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if recent_sessions %}
+<div class="panel">
+  <h2>Recent sessions</h2>
+  <table>
+    <thead><tr><th>Mode</th><th>Phase</th><th>Updated</th><th></th></tr></thead>
+    <tbody>
+    {% for s in recent_sessions %}
+      <tr>
+        <td>{{ s.mode_id }}</td>
+        <td><span class="badge {{ s.phase }}">{{ s.phase }}</span></td>
+        <td class="muted">{{ s.updated_at }}</td>
+        <td><a href="/ui/projects/{{ project_id }}/coach?session_id={{ s.id }}&mode={{ s.mode_id }}">Open</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

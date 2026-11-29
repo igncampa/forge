@@ -98,6 +98,60 @@ tests/                 Pytest suite
 
 **v1 complete** for the lite internal software factory harness.
 
+### Autonomous agent loop (shell access)
+
+Agents that can run terminal commands can drain the **ready** queue without you
+running `forge wo status` by hand. See **[USAGE.md — Autonomous agent loop](./USAGE.md#autonomous-agent-loop-agent-runs-the-cli)**.
+
+```bash
+# Print a filled prompt to paste into your agent
+forge agent-prompt my-project --app-repo /path/to/app/repo
+
+# Or use the template
+# templates/agent-autonomous-loop.md
+```
+
+Core loop: `forge_get_next_work_order` → `in_progress` → implement in app repo → `done` → repeat until empty.
+
+### General Coach (modes + editable system prompts)
+
+UI: **Overview → Open Coach** (or sidebar **Coach**)
+
+Modes: `requirements` · `blueprints` · `work_orders` · `feedback` · `agent`  
+Each mode shows an editable system prompt (save per project or reset to default).
+
+**Context pack** (dropdown under *What Grok sees*):
+
+- Not chat history — Forge **reads vault files** and injects them as session `# Context`.
+- Options: **mode default**, **named packs** (all requirements / blueprints / work orders / overview / …), or **one file**.
+- **Paste** (if non-empty) **replaces** the pack.
+- System prompt: edit on the start form; **Save prompt for project** / **Reset** on the same field (no second panel).
+- Long help lives behind **ⓘ** in the UI. Caps: ~40 files, ~12k chars. Code: `forge/coach/context.py`.
+
+Full table: [USAGE.md — Context pack](./USAGE.md#what-auto-context--context-pack-means).
+
+```bash
+forge coach modes
+forge coach review demo --mode requirements --skip-questions --fixture tests/fixtures/coach_draft.json
+forge coach review demo --mode feedback --fixture tests/fixtures/coach_feedback.json  # if present
+```
+
+### Requirements coach helpers (still available)
+
+```bash
+# Offline (no LLM key)
+forge coach review demo --skip-questions --fixture tests/fixtures/coach_draft.json
+forge coach apply demo <session-id>
+forge coach generate-plan demo --apply --fixture tests/fixtures/coach_plan.json
+
+# Live xAI — set in .env:
+# FORGE_LLM_BASE_URL=https://api.x.ai/v1
+# FORGE_LLM_API_KEY=...
+# FORGE_LLM_MODEL=grok-4
+```
+
+API: `/projects/{id}/coach/review`, `.../reply`, `.../apply`, `.../generate-plan`
+
 ### Milestone 4 usage
 
 ```bash

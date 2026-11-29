@@ -1,0 +1,7 @@
+{
+  "action": "ask",
+  "questions": [
+    "Who is the primary user of this tool?",
+    "What is explicitly out of scope for v1?"
+  ]
+}

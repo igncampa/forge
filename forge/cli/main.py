@@ -865,5 +865,253 @@ def org_search_cmd(
     console.print(table)
 
 
+@app.command("frd")
+def frd_create_cmd(
+    project_id: str = typer.Argument(...),
+    title: str = typer.Option(..., "--title", "-t"),
+    slug: Optional[str] = typer.Option(None, "--slug"),
+    prefix: Optional[str] = typer.Option(None, "--prefix"),
+) -> None:
+    """Create a new Feature Requirements Document (REQ/AC go inside this file)."""
+    from forge.vault.templates import create_frd
+
+    try:
+        path = create_frd(project_id, title=title, slug=slug, prefix=prefix)
+    except (FileExistsError, FileNotFoundError, ValueError) as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from e
+
+    async def _go():
+        async with async_session_factory()() as session:
+            return await reindex_project(session, project_id)
+
+    try:
+        _run(_go())
+    except Exception as e:
+        console.print(f"[yellow]FRD written but reindex failed: {e}[/yellow]")
+    console.print(f"[green]Created[/green] {path}")
+    console.print("Edit the file: add ### REQ-… headings and AC-… bullets, then forge reindex")
+
+
+@app.command("agent-prompt")
+def agent_prompt_cmd(
+    project_id: str = typer.Argument(..., help="Forge project id"),
+    app_repo: str = typer.Option(
+        "/path/to/your/app/repo",
+        "--app-repo",
+        help="Absolute path where the agent should write code",
+    ),
+) -> None:
+    """Print the autonomous drain-the-queue prompt for a coding agent with shell access."""
+    from forge.config import get_settings
+
+    settings = get_settings()
+    tpl = settings.templates_dir / "agent-autonomous-loop.md"
+    if not tpl.exists():
+        console.print(f"[red]Missing template: {tpl}[/red]")
+        raise typer.Exit(1)
+    text = tpl.read_text(encoding="utf-8")
+    text = text.replace("PROJECT_ID", project_id)
+    text = text.replace("APP_REPO_PATH", app_repo)
+    # also replace in fenced examples if any leftover tokens
+    text = text.replace("**PROJECT_ID**", f"**{project_id}**")
+    console.print(text)
+
+
+coach_app = typer.Typer(help="Requirements coach (clarify + generate plan)")
+app.add_typer(coach_app, name="coach")
+
+
+@coach_app.command("modes")
+def coach_modes() -> None:
+    from forge.coach.runtime import modes_public
+
+    for m in modes_public():
+        console.print(f"[bold]{m['id']}[/bold] — {m['label']}: {m['description']}")
+
+
+@coach_app.command("review")
+def coach_review(
+    project_id: str = typer.Argument(...),
+    mode: str = typer.Option("requirements", "--mode", "-m"),
+    source_path: Optional[str] = typer.Option(None, "--path"),
+    skip_questions: bool = typer.Option(False, "--skip-questions"),
+    fixture: Optional[Path] = typer.Option(None, "--fixture"),
+    system_prompt_file: Optional[Path] = typer.Option(
+        None, "--system-prompt-file", help="Override system prompt from file"
+    ),
+) -> None:
+    """Start a coach session for a mode (requirements|blueprints|work_orders|feedback|agent)."""
+    from forge.coach.runtime import CoachError, public_view, start_session
+
+    fix = json.loads(fixture.read_text(encoding="utf-8")) if fixture else None
+    if fix and fix.get("action") == "draft":
+        fix = {**fix, "action": "ready"}
+    override = (
+        system_prompt_file.read_text(encoding="utf-8") if system_prompt_file else None
+    )
+
+    async def _go():
+        return await start_session(
+            project_id,
+            mode,
+            source_path=source_path,
+            system_prompt_override=override,
+            skip_questions=skip_questions,
+            fixture=fix,
+        )
+
+    try:
+        s = _run(_go())
+    except CoachError as e:
+        console.print(f"[red]{e.code}: {e.message}[/red]")
+        raise typer.Exit(1) from e
+    view = public_view(s)
+    console.print(f"session={s.id} mode={s.mode_id} phase={s.phase}")
+    for m in view["messages"][-3:]:
+        console.print(f"[bold]{m['role']}[/bold]: {m['content'][:500]}")
+    if s.draft:
+        console.print(f"\n[green]Draft ready[/green] kind={s.draft.get('kind')}")
+        console.print(f"Apply with: forge coach apply {project_id} {s.id}")
+
+
+@coach_app.command("reply")
+def coach_reply_cmd(
+    project_id: str = typer.Argument(...),
+    session_id: str = typer.Argument(...),
+    message: str = typer.Option(..., "--message", "-m"),
+    fixture: Optional[Path] = typer.Option(None, "--fixture"),
+) -> None:
+    from forge.coach.runtime import CoachError, public_view, reply_session
+
+    fix = json.loads(fixture.read_text(encoding="utf-8")) if fixture else None
+    if fix and fix.get("action") == "draft":
+        fix = {**fix, "action": "ready"}
+
+    async def _go():
+        return await reply_session(project_id, session_id, message, fixture=fix)
+
+    try:
+        s = _run(_go())
+    except CoachError as e:
+        console.print(f"[red]{e.code}: {e.message}[/red]")
+        raise typer.Exit(1) from e
+    console.print(f"phase={s.phase}")
+    console.print(public_view(s)["messages"][-1]["content"][:800])
+
+
+@coach_app.command("apply")
+def coach_apply_cmd(
+    project_id: str = typer.Argument(...),
+    session_id: str = typer.Argument(...),
+    path: Optional[str] = typer.Option(None, "--path"),
+) -> None:
+    from forge.coach.runtime import CoachError, apply_session
+
+    async def _go():
+        async with async_session_factory()() as session:
+            overrides = {"suggested_path": path, "path": path} if path else None
+            return await apply_session(
+                session, project_id, session_id, overrides=overrides, actor="cli"
+            )
+
+    try:
+        result = _run(_go())
+    except CoachError as e:
+        console.print(f"[red]{e.code}: {e.message}[/red]")
+        raise typer.Exit(1) from e
+    console.print(f"[green]Applied[/green] {result}")
+
+
+@coach_app.command("prompt")
+def coach_prompt_cmd(
+    project_id: str = typer.Argument(...),
+    mode: str = typer.Argument("requirements"),
+    save_file: Optional[Path] = typer.Option(None, "--save-from", help="Save file contents as project prompt"),
+    reset: bool = typer.Option(False, "--reset"),
+) -> None:
+    """Show or save/reset the system prompt for a coach mode."""
+    from forge.coach.prompts import PromptError, load_system_prompt, reset_system_prompt, save_system_prompt
+
+    try:
+        if reset:
+            reset_system_prompt(project_id, mode)
+            console.print(f"[green]Reset[/green] {mode} to default")
+            return
+        if save_file:
+            save_system_prompt(project_id, mode, save_file.read_text(encoding="utf-8"))
+            console.print(f"[green]Saved[/green] project prompt for {mode}")
+            return
+        text, source = load_system_prompt(project_id, mode)
+        console.print(f"# mode={mode} source={source}\n")
+        console.print(text)
+    except (PromptError, KeyError) as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(1) from e
+
+
+@coach_app.command("generate-plan")
+def coach_generate_cmd(
+    project_id: str = typer.Argument(...),
+    source_path: Optional[str] = typer.Option(None, "--path"),
+    include_blueprints: bool = typer.Option(False, "--blueprints"),
+    apply: bool = typer.Option(False, "--apply"),
+    fixture: Optional[Path] = typer.Option(None, "--fixture"),
+) -> None:
+    from forge.services.requirements_coach import CoachError, generate_plan
+
+    fix = json.loads(fixture.read_text(encoding="utf-8")) if fixture else None
+
+    async def _go():
+        async with async_session_factory()() as session:
+            return await generate_plan(
+                session,
+                project_id,
+                source_path=source_path,
+                include_blueprints=include_blueprints,
+                apply=apply,
+                fixture=fix,
+                actor="cli",
+            )
+
+    try:
+        result = _run(_go())
+    except CoachError as e:
+        console.print(f"[red]{e.code}: {e.message}[/red]")
+        raise typer.Exit(1) from e
+    console.print_json(data=result)
+
+
+@coach_app.command("generate-blueprints")
+def coach_generate_blueprints_cmd(
+    project_id: str = typer.Argument(...),
+    source_path: Optional[str] = typer.Option(None, "--path"),
+    apply: bool = typer.Option(False, "--apply"),
+    fixture: Optional[Path] = typer.Option(None, "--fixture"),
+) -> None:
+    """Draft foundation + feature blueprints from requirements (no work orders)."""
+    from forge.services.requirements_coach import CoachError, generate_blueprints
+
+    fix = json.loads(fixture.read_text(encoding="utf-8")) if fixture else None
+
+    async def _go():
+        async with async_session_factory()() as session:
+            return await generate_blueprints(
+                session,
+                project_id,
+                source_path=source_path,
+                apply=apply,
+                fixture=fix,
+                actor="cli",
+            )
+
+    try:
+        result = _run(_go())
+    except CoachError as e:
+        console.print(f"[red]{e.code}: {e.message}[/red]")
+        raise typer.Exit(1) from e
+    console.print_json(data=result)
+
+
 if __name__ == "__main__":
     app()
